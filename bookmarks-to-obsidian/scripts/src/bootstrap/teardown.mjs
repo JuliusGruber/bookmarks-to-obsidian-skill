@@ -66,3 +66,11 @@ export function parseListenerPids(platform, output, port = 9223) {
   }
   return pids;
 }
+
+/** The command to kill process `pid`. win32 -> `taskkill /F`; posix -> `kill`. */
+export function killPidCommand(platform, pid) {
+  if (platform === 'win32') {
+    return { cmd: 'taskkill', args: ['/F', '/PID', String(pid)] };
+  }
+  return { cmd: 'kill', args: [String(pid)] };
+}

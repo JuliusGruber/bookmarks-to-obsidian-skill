@@ -4,6 +4,7 @@ import {
   classifyTeardown,
   listenerPidCommand,
   parseListenerPids,
+  killPidCommand,
 } from '../bookmarks-to-obsidian/scripts/src/bootstrap/teardown.mjs';
 
 describe('dockerRmArgs', () => {
@@ -104,5 +105,16 @@ describe('parseListenerPids (posix lsof -t)', () => {
 
   it('returns [] for empty / whitespace-only output', () => {
     expect(parseListenerPids('linux', '\n', 9223)).toEqual([]);
+  });
+});
+
+describe('killPidCommand', () => {
+  it('uses taskkill /F /PID on win32 (pid stringified)', () => {
+    expect(killPidCommand('win32', 12344)).toEqual({ cmd: 'taskkill', args: ['/F', '/PID', '12344'] });
+  });
+
+  it('uses kill on posix (pid stringified)', () => {
+    expect(killPidCommand('linux', 12344)).toEqual({ cmd: 'kill', args: ['12344'] });
+    expect(killPidCommand('darwin', 7)).toEqual({ cmd: 'kill', args: ['7'] });
   });
 });
