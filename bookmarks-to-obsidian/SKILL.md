@@ -16,8 +16,9 @@ the render looks thin or like a cookie/paywall shell, also raw-fetches and keeps
 the better of the two — so it never does worse than before. The work is a
 deterministic Node CLI; this skill is the thin operator that health-checks it,
 lists the genuinely-new bookmarks, walks them with you one-by-one (keep/skip),
-imports the ones you keep, and summarizes the JSON report. A "just import
-everything" bulk escape remains for when you don't want to choose.
+imports the ones you keep, summarizes the JSON report, and shuts the whole stack
+down when the session is finished. A "just import everything" bulk escape remains
+for when you don't want to choose.
 
 ## When to use
 
@@ -68,8 +69,10 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
 - Rendering uses the **same dedicated Chrome the gateway already runs** (CDP on
   `http://localhost:9222`) — no extra browser. Each article is opened in a fresh
   tab, consent banners are dismissed (EN+DE, precision-targeted), the page is
-  rendered and extracted with in-page Defuddle, and the tab is closed. The
-  gateway's Chrome is left running (connect/disconnect only).
+  rendered and extracted with in-page Defuddle, and the tab is closed.
+  `render.mjs` leaves the gateway's Chrome running *during* the import
+  (connect/disconnect only); the skill explicitly tears the whole stack down —
+  container, proxy, and that Chrome — as its final step (Workflow step 8).
 - **Pick-the-better:** if the render is missing, below `--min-words`, or looks
   like a consent/paywall/JS shell, the importer also raw-fetches and keeps the
   better extraction. Each `imported` item reports `path`: `rendered` or
@@ -118,7 +121,8 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
    (each `{ id, title, url, domain }`, in bookmark order). `--list` is read-only —
    no notes, no manifest writes.
 3. **Nothing new?** If `new` is empty, tell the user "No new bookmarks" (and
-   mention `meta.counts.declined` if it is > 0), then stop.
+   mention `meta.counts.declined` if it is > 0), then **tear down the stack
+   (step 8) and stop**.
 4. **Announce the count and offer a cap.** Say "N new bookmarks." Then one
    `AskUserQuestion`:
    - **Walk all N** → step 5 over every id.
@@ -149,6 +153,27 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
      (e.g. an id deleted between list and import) are surfaced here too.
    - Offer next: `--retry-failed`, open the inbox, or `--reset-declined` to
      un-hide every declined bookmark.
+8. **Tear down the stack (session finished).** Once the work for this session is
+   done, shut the whole stack down — symmetric to the bootstrap in step 1. Run
+   from the skill's own folder:
+   ```
+   node scripts/teardown.mjs
+   ```
+   It prints one JSON object — `status` (`down` | `partial`) plus `container`,
+   `proxy`, `chrome`. Report it in one line, e.g. "Stack shut down." On
+   `status: "partial"`, name the component(s) reporting `error` (e.g. "the proxy
+   did not stop"). This runs on **every** finish path: after an import, after the
+   "No new bookmarks" stop (step 3), and after the user defers or declines
+   everything without importing — the skill brought (or found) the stack up and is
+   now done with it.
+   - **Skip after a `--dry-run` preview.** If step 6 ran with `--dry-run`, do
+     **not** tear down — a real import is expected to follow, so keep the stack
+     warm.
+   - **No consent needed.** Teardown only touches the skill's own isolated stack
+     (container `cbg`, the proxy on `:9223`, the dedicated Chrome on `:9222`),
+     never the user's everyday browser or data. Sign-in is preserved (Chrome is
+     closed, not wiped), so the next `node scripts/bootstrap.mjs` relaunches a
+     signed-in Chrome with no re-sync.
 
 ## Report statuses
 
