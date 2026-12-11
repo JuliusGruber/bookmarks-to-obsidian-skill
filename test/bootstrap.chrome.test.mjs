@@ -55,7 +55,8 @@ describe('chromeArgs', () => {
   it('builds isolated-profile remote-debugging args ending in about:blank', () => {
     const args = chromeArgs('/tmp/cbg-profile');
     expect(args).toContain('--remote-debugging-port=9222');
-    expect(args).toContain('--remote-allow-origins=*');
+    // Node CDP clients send no Origin header, so no origin allowlist is opened.
+    expect(args.some((a) => a.startsWith('--remote-allow-origins'))).toBe(false);
     expect(args).toContain('--user-data-dir=/tmp/cbg-profile');
     expect(args).toContain('--no-first-run');
     expect(args).toContain('--no-default-browser-check');

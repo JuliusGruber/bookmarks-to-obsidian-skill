@@ -4,7 +4,7 @@ A self-contained Claude Code skill that imports your Chrome bookmarks into an
 Obsidian vault as clean, Web-Clipper-quality markdown notes — full article text
 and images included. You ask Claude in plain language ("import my AI bookmarks")
 and the skill handles the rest, including **starting its own dependency stack**
-(a Dockerized bookmark gateway plus a dedicated Chrome) the first time you use it,
+(a local bookmark gateway plus a dedicated Chrome) the first time you use it,
 after a single consent prompt. No manual setup scripts.
 
 The skill is the **[`bookmarks-to-obsidian/`](./bookmarks-to-obsidian)** folder —
@@ -18,16 +18,31 @@ The skill brings its own stack up, but four things must exist first. It detects
 each one and tells you what's missing:
 
 - **Node 20+** — to run the skill.
-- **Docker, installed and running** — the gateway runs as a pinned container.
-  (On Apple Silicon the image is amd64-only, so it runs under Docker Desktop's
-  emulation — slower, but functional.)
+- **A built checkout of the gateway** — the gateway is a small Node program the
+  skill starts for you. Clone and build it once, then tell the skill where it is
+  (see [Gateway setup](#gateway-setup)). No Docker involved.
 - **Chrome or Chromium, installed** — the skill opens a *dedicated, isolated*
   Chrome window it controls, separate from your everyday browser. Set
   `CBG_CHROME` / `CHROME_PATH` if it lives in a non-standard location.
 - **A Google account** — you sign into it once in that dedicated window and turn
   on bookmark sync, so the gateway can read your bookmarks.
 
-Plus an internet connection on the first run to pull the gateway image.
+### Gateway setup
+
+```bash
+git clone https://github.com/JuliusGruber/chrome-bookmarks-gateway.git
+cd chrome-bookmarks-gateway
+npm ci && npm run build
+```
+
+Then, from the skill folder, point the skill at the built entry file:
+
+```bash
+node scripts/src/bootstrap/config.mjs --set gatewayEntry="/path/to/chrome-bookmarks-gateway/dist/index.js"
+```
+
+The skill needs that fork rather than the upstream project: the fork binds to
+`127.0.0.1` by default and refuses requests that come from a web page.
 
 ## Install
 
@@ -62,9 +77,8 @@ Just ask Claude, in natural language:
 What happens on a first run:
 
 1. **Bootstrap.** Claude checks whether the gateway is up. If it isn't, it
-   explains that it will launch a dedicated Chrome, a small local helper, and a
-   Docker container (using local ports `3000`, `9222`, and `9223`), and **asks
-   your permission once**. On yes, it brings the whole stack up automatically.
+   explains that it will launch a dedicated Chrome and a local gateway process
+   (on loopback ports `3222` and `9222`), and **asks your permission once**. On yes, it brings the whole stack up automatically.
 2. **Sign in (once).** A dedicated Chrome window opens. Sign into Google there and
    turn on **sync with bookmarks included**. This is the only manual step — the
    isolated profile remembers it for next time.
@@ -119,8 +133,10 @@ node scripts/src/bootstrap/config.mjs --path                      # print the co
 ```
 
 Fields: `vault` (your Obsidian vault root), `folder` (bookmark folder to import),
-`inbox` (destination subfolder, default `Clippings`), and `consentedAt` (stamped
-when you grant bootstrap permission).
+`inbox` (destination subfolder, default `Clippings`), `gatewayEntry` (path to the
+gateway's built `dist/index.js`), `chromeProfileDir` (profile folder of the
+dedicated Chrome; defaults to `chrome-profile` next to the config file), and
+`consentedAt` (stamped when you grant bootstrap permission).
 
 ## Troubleshooting
 
@@ -128,11 +144,11 @@ If a run can't start, the bootstrap reports a status that tells you what to fix:
 
 | Status | What it means / what to do |
 | --- | --- |
-| `docker-unavailable` | Docker isn't running — start Docker Desktop and retry. |
+| `gateway-not-found` | No built gateway configured — follow [Gateway setup](#gateway-setup) and set `gatewayEntry`. |
 | `chrome-not-found` | No Chrome/Chromium found — install one, or set `CBG_CHROME` to its path. |
 | `not-synced` | The gateway is up but the dedicated Chrome isn't signed in — sign into Google and enable bookmark sync in that window. |
 | `needs-consent` | Permission wasn't recorded yet — approve the one-time prompt, or run `node scripts/src/bootstrap/config.mjs --consent`. |
-| `down` | The stack didn't come up — check Docker, and that ports `3000` / `9222` / `9223` are free. |
+| `down` | The stack didn't come up — check that ports `3222` and `9222` are free. |
 | `ready` | Everything's up — imports will run. |
 
 ## Development

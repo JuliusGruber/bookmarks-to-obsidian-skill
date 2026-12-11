@@ -64,7 +64,6 @@ export function findChromePath(platform, env = {}, exists = existsSync) {
 export function chromeArgs(profileDir) {
   return [
     '--remote-debugging-port=9222',
-    '--remote-allow-origins=*',
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',
