@@ -63,6 +63,18 @@ This is a single-maintainer repository. **Commit directly to `main` and push to
 for changes here — this deliberately overrides the default "branch first when on
 the default branch" behavior.
 
+### Exception: `/implement-spec` and `/wayfinder`
+
+These two skills need branches to work, so they may create them:
+
+- `/implement-spec` may create its integration branch and one worktree and
+  branch per ticket. Clean up the worktrees and ticket branches when the run
+  ends.
+- `/wayfinder` may push its throwaway `research/<name>` branches.
+
+Pull requests stay off even here. When `/implement-spec` finishes, report the
+integration branch and merge it into `main` only once the maintainer says so.
+
 ## Git commit messages — shell syntax
 
 This is a Windows repo with two shells available: PowerShell **and** the Bash
