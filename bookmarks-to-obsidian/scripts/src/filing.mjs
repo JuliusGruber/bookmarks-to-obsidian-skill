@@ -5,7 +5,7 @@
 // Every operation takes the vault path and works through the file system.
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, isAbsolute, resolve } from 'node:path';
-import { isTopicTag, topicProblem, topicAncestors } from './topics.mjs';
+import { isTopicTag, isUnderTopic, topicProblem, topicAncestors } from './topics.mjs';
 import { readTags, readProperty, addTags } from './note-frontmatter.mjs';
 import { digestNote, DIGEST_WORDS, DIGEST_MIN_WORDS } from './digest.mjs';
 import { listNotes, moveNote, pathExists, vaultPath } from './vault.mjs';
@@ -73,7 +73,28 @@ export async function inboxDigest(vault, {
   return { inbox, minWords, notes: out };
 }
 
-const isNoteName = (f) => typeof f === 'string' && /\.md$/i.test(f) && !/[\\/]/.test(f);
+/**
+ * Digest of every note in the vault that carries the Topic `topic` or one of
+ * its Subtopics, for re-filing them when the Topic is split. Same digest as the
+ * Inbox digest, but `file` is the note's vault-relative path: the notes may sit
+ * in any folder. A malformed Topic gives { ok: false, error: 'topic-refused' }.
+ */
+export async function topicDigest(vault, topic, {
+  words = DIGEST_WORDS,
+  minWords = DIGEST_MIN_WORDS,
+} = {}) {
+  const problem = topicProblem(topic);
+  if (problem) return { ok: false, error: 'topic-refused', problems: [{ topic, problem }] };
+  const out = [];
+  for (const n of await listNotes(abs(vault))) {
+    const text = await readFile(n.path, 'utf8');
+    if (!readTags(text).some((tag) => isUnderTopic(tag, topic))) continue;
+    out.push({ ...digestNote(text, { file: n.name, words, minWords }), file: n.rel });
+  }
+  return { topic, minWords, notes: out };
+}
+
+const isNoteName =(f) => typeof f === 'string' && /\.md$/i.test(f) && !/[\\/]/.test(f);
 
 /** Problems in the Topics one plan entry asks for; [] when they are fine. */
 export function topicListProblems(topics) {
@@ -94,7 +115,41 @@ export function topicListProblems(topics) {
 }
 
 /**
- * Apply a Filing plan: { notes: [{ file, topics: [...] }] }, where `file` is
+ * Check the entries of a plan ({ notes: [{ file, topics }] }) in order: `file`
+ * must pass `isFile` and be listed once, and the Topics must be well-formed.
+ * A sound entry is then handed to `check({ file, topics })`, with its Topics
+ * deduplicated, which looks at the vault and returns a problem name or nothing.
+ * Returns every problem found. Shared by the Filing plan and the re-filing plan
+ * of a split.
+ */
+export async function planProblems(plan, isFile, check) {
+  const problems = [];
+  const seen = new Set();
+  for (const item of plan.notes) {
+    const file = item && item.file;
+    if (!isFile(file)) {
+      problems.push({ file, problem: 'not-a-note-name' });
+      continue;
+    }
+    if (seen.has(file)) {
+      problems.push({ file, problem: 'listed-twice' });
+      continue;
+    }
+    seen.add(file);
+
+    const topicProblems = topicListProblems(item.topics);
+    if (topicProblems.length) {
+      for (const p of topicProblems) problems.push({ file, ...p });
+      continue;
+    }
+    const problem = await check({ file, topics: [...new Set(item.topics)] });
+    if (problem) problems.push({ file, problem });
+  }
+  return problems;
+}
+
+/**
+ * Apply a Filing plan:{ notes: [{ file, topics: [...] }] }, where `file` is
  * the name of a note in the Inbox. Each note gets the Topic tags it does not
  * carry yet and moves to the folder for filed notes. Notes not in the plan are
  * left alone.
@@ -120,27 +175,8 @@ export async function applyFilingPlan(vault, plan, {
   if (!plan || !Array.isArray(plan.notes)) return refuse([{ problem: 'not-a-plan' }]);
 
   // 1. Check the whole plan against the vault before touching anything.
-  const problems = [];
   const steps = [];
-  const seen = new Set();
-  for (const item of plan.notes) {
-    const file = item && item.file;
-    if (!isNoteName(file)) {
-      problems.push({ file, problem: 'not-a-note-name' });
-      continue;
-    }
-    if (seen.has(file)) {
-      problems.push({ file, problem: 'listed-twice' });
-      continue;
-    }
-    seen.add(file);
-
-    const topicProblems = topicListProblems(item.topics);
-    if (topicProblems.length) {
-      for (const p of topicProblems) problems.push({ file, ...p });
-      continue;
-    }
-    const topics = [...new Set(item.topics)];
+  const problems = await planProblems(plan, isNoteName, async ({ file, topics }) => {
     const from = join(vaultAbs, inbox, file);
     const to = join(vaultAbs, filed, file);
     const step = { file, topics, from, to };
@@ -152,9 +188,10 @@ export async function applyFilingPlan(vault, plan, {
       const have = new Set(readTags(await readFile(to, 'utf8')));
       if (topics.every((t) => have.has(t))) step.action = 'already-filed';
     }
-    if (!step.action) problems.push({ file, problem: 'not-in-inbox' });
-    else steps.push(step);
-  }
+    if (!step.action) return 'not-in-inbox';
+    steps.push(step);
+    return null;
+  });
   if (problems.length) return refuse(problems);
 
   const known = new Set((await taxonomyReport(vaultAbs)).topics.map((t) => t.topic));

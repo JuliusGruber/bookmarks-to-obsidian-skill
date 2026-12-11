@@ -252,7 +252,8 @@ when the config sets them, and print one JSON object.
 ## Reorganization suggestions
 
 After Filing, look at the Taxonomy as a whole and offer zero or more changes to
-it. A suggestion is one of four kinds, and each is one tag rewrite:
+it. A suggestion is a `split` (see Splitting a Topic below) or one of four
+kinds that are each one tag rewrite:
 
 | kind | what it does | rewrite |
 |---|---|---|
@@ -311,6 +312,55 @@ approved or declined on its own.
 
 `rewrite`, `declined` and `decline` take `--vault`, and `--inbox` when the
 config sets it, like the Filing commands.
+
+### Splitting a Topic
+
+A `split` divides one Topic into several. It is the one kind a tag rewrite
+cannot apply: each note of the Topic is judged again.
+
+- **Guideline, not a hard limit:** a Topic past about 25 notes (`count` in the
+  Taxonomy report) is a candidate. Suggest a split only when the notes fall into
+  clear groups; a large Topic about one subject stays whole.
+- **The suggestion names the proposed new Topics** and the reason, with the
+  number of notes in the Topic. The new Topics may be Subtopics of the split
+  Topic (`topic/agents` → `topic/agents/loops`, `topic/agents/subagents`) or
+  separate Topics. To propose them, read the Topic digest (step 1 below); it
+  changes nothing.
+- It is approved, declined and skipped like the other kinds. Record a declined
+  split with `--kind split --topics "<topic>"`.
+
+When the maintainer approves a split:
+
+1. **Read the Topic digest.**
+   `node scripts/organize.mjs digest --vault "<vault>" --topic <topic>` returns
+   the Inbox digest's fields for every note that carries the Topic or one of its
+   Subtopics, in any folder. `file` is the vault-relative path
+   (`Articles/Some Note.md`) and `tags` shows the Topics the note has now.
+2. **Decide for each note** which of the new Topics it belongs to, by the rules
+   of Filing step 3. Give only the Topics that take the place of the split
+   Topic; the note's other Topics stay without being listed. A note that fits
+   none of the new Topics may keep the split Topic: leave it out of the plan.
+3. **Write the re-filing plan** in the format of the Filing plan, with `file`
+   taken from the Topic digest:
+   ```json
+   { "notes": [ { "file": "Articles/Some Note.md", "topics": ["topic/agents/loops"] } ] }
+   ```
+4. **Apply it.**
+   `node scripts/organize.mjs file --vault "<vault>" --topic <topic> --plan <plan.json>`,
+   first with `--dry-run` to preview. On each note the split Topic (and any
+   Subtopic of it the note carried) is replaced by the note's new Topics. The
+   note stays in its folder and nothing else in it changes. Applying the plan
+   twice is safe.
+   - `refiled[]`: each changed note with its Topics `before` and `after`.
+   - `kept[]`: notes of the Topic that the plan left out. They keep the old
+     Topic; report them.
+   - `unchanged[]`: notes that already had this outcome.
+   - `newTopics[]`: Topics the vault did not have before.
+   - `error: "plan-refused"` (exit code 2): nothing changed. `problems[]` uses
+     the names of Filing step 5, plus `not-found` (no note at that path) and
+     `not-in-topic` (the note does not carry the split Topic).
+5. **Report** the notes per new Topic, the newly created Topics and the notes
+   that kept the old Topic.
 
 ### The Base for filed notes
 

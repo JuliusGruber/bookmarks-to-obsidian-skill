@@ -25,6 +25,11 @@ export function topicProblem(tag) {
   return null;
 }
 
+/** True when `tag` is the Topic `topic` itself or one of its Subtopics. */
+export function isUnderTopic(tag, topic) {
+  return typeof tag === 'string' && (tag === topic || tag.startsWith(`${topic}/`));
+}
+
 /** The Topics a tag is nested under, nearest last: topic/a/b -> [topic/a]. */
 export function topicAncestors(tag) {
   const levels = tag.slice(TOPIC_PREFIX.length).split('/');
