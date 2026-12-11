@@ -22,6 +22,7 @@ import {
 import { DIGEST_MIN_WORDS, DIGEST_WORDS } from './src/digest.mjs';
 import { rewriteTopic, readDeclined, declineSuggestion, SUGGESTION_KINDS } from './src/reorganize.mjs';
 import { createBase } from './src/base.mjs';
+import { folderReport, applyMigration } from './src/migration.mjs';
 
 const HELP = `organize — file the notes of an Obsidian vault by Topic.
 
@@ -38,6 +39,12 @@ Commands:
   decline                Record a declined suggestion (--kind, --topics).
   base                   Create the Base for filed notes at the vault root
                          (<filed>.base) unless it exists. Never overwrites it.
+  folders                Folder report for the migration: every folder below the
+                         folder for filed notes with its note count and sample
+                         titles. Read-only.
+  migrate                Apply a migration mapping: per folder, either tag its notes
+                         with a Topic and move them to the flat folder for filed
+                         notes, or move them to the Inbox. Removes emptied folders.
 
 Required:
   --vault <path>         Absolute path to the Obsidian vault root.
@@ -47,11 +54,14 @@ Options:
   --filed <subpath>      Vault-relative folder for filed notes (default: ${DEFAULT_FILED}).
   --plan <file|->        file: the plan as a JSON file, or - for stdin.
                          { "notes": [ { "file": "Note.md", "topics": ["topic/mcp"] } ] }
-  --dry-run              file, rewrite, base: print what would happen, change nothing.
+  --dry-run              file, rewrite, base, migrate: print what would happen, change nothing.
   --from <topic>         rewrite: the Topic to replace, e.g. topic/looping.
   --to <topic>           rewrite: the Topic that replaces it.
   --kind <kind>          decline: ${SUGGESTION_KINDS.join(' | ')}.
   --topics <a,b>         decline: the Topics involved, comma-separated.
+  --mapping <file|->     migrate: the mapping as a JSON file, or - for stdin.
+                         { "folders": [ { "folder": "RalpLoop", "topic": "topic/agent-loops" },
+                                        { "folder": "GoodStuff", "fileIndividually": true } ] }
   --words <N>            digest: words in each excerpt (default: ${DIGEST_WORDS}).
   --min-words <N>        digest: below this a note is marked tooShort (default: ${DIGEST_MIN_WORDS}).
   -h, --help             Show this help.
@@ -65,6 +75,7 @@ function parseArgs(argv) {
     inbox: DEFAULT_INBOX,
     filed: DEFAULT_FILED,
     plan: null,
+    mapping: null,
     dryRun: false,
     words: DIGEST_WORDS,
     minWords: DIGEST_MIN_WORDS,
@@ -78,6 +89,7 @@ function parseArgs(argv) {
       case '--inbox': opts.inbox = next(); break;
       case '--filed': opts.filed = next(); break;
       case '--plan': opts.plan = next(); break;
+      case '--mapping': opts.mapping = next(); break;
       case '--dry-run': opts.dryRun = true; break;
       case '--from': opts.from = next(); break;
       case '--to': opts.to = next(); break;
@@ -141,6 +153,12 @@ const COMMANDS = {
     return declineSuggestion(vault, { kind: opts.kind, topics }, { inbox: opts.inbox });
   },
   base: (vault, opts) => createBase(vault, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun }),
+  folders: (vault, opts) => folderReport(vault, { inbox: opts.inbox, filed: opts.filed }),
+  migrate: async (vault, opts) => {
+    if (!opts.mapping) return fail('missing-mapping', 'Pass --mapping <file> or --mapping - for stdin.');
+    const mapping = await readPlan(opts.mapping);
+    return applyMigration(vault, mapping, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun });
+  },
 };
 
 async function main() {
