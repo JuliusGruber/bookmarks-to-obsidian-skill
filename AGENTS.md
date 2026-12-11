@@ -105,3 +105,17 @@ PowerShell tool** to match the user's environment. Reserve the Bash tool for
 genuinely POSIX scripts (e.g. `*.sh` files, shebang scripts). Picking one shell
 deliberately — rather than drifting between them — is what prevents the
 syntax-mismatch class of bug described above.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in this repo's GitHub Issues (`JuliusGruber/bookmarks-to-obsidian-skill`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels are used unchanged: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
