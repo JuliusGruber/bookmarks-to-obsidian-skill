@@ -59,8 +59,8 @@ Options:
   --cdp-url <url>        Chrome CDP endpoint for rendering (default: http://localhost:9222).
   --render-concurrency <N>  Parallel render tabs (default: 3).
   --no-dismiss-consent   Do not auto-click cookie/consent accept buttons (default: on).
-  --rpc-url <url>        Gateway RPC URL (default: http://localhost:3000/rpc).
-  --gateway <url>        Gateway base URL for health check (default: http://localhost:3000).
+  --rpc-url <url>        Gateway RPC URL (default: http://localhost:3222/rpc).
+  --gateway <url>        Gateway base URL for health check (default: http://localhost:3222).
   -h, --help             Show this help.
 
 Output: a JSON report on stdout. Diagnostics go to stderr.`;
@@ -85,8 +85,8 @@ function parseArgs(argv) {
     cdpUrl: 'http://localhost:9222',
     renderConcurrency: 3,
     dismissConsent: true,
-    rpcUrl: 'http://localhost:3000/rpc',
-    gateway: 'http://localhost:3000',
+    rpcUrl: 'http://localhost:3222/rpc',
+    gateway: 'http://localhost:3222',
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {

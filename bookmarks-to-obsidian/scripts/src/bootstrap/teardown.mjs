@@ -1,22 +1,16 @@
 // Pure decision logic for teardown.mjs (the thin imperative shell). No process
-// spawning, no docker, no network here — every function maps inputs to an argv or
+// spawning, no network here — every function maps inputs to an argv or
 // a verdict, so it is unit-testable in isolation. Mirrors the bootstrap/* split
-// (chrome.mjs, docker.mjs, syncz.mjs).
-
-/** Args (after the literal `docker`) to force-remove the gateway container. */
-export function dockerRmArgs(name = 'cbg') {
-  return ['rm', '-f', name];
-}
+// (chrome.mjs, gateway-process.mjs, syncz.mjs).
 
 /**
- * Map the three component outcomes to the overall teardown status.
+ * Map the two component outcomes to the overall teardown status.
  *   'down'    -> nothing from the stack is running (the goal): no component is in
- *               'error' (removed / killed / closed / absent / docker-unavailable
- *               all count as success).
+ *               'error' (killed / closed / absent all count as success).
  *   'partial' -> at least one component resisted teardown ('error').
  */
-export function classifyTeardown({ container, proxy, chrome }) {
-  const errored = [container, proxy, chrome].includes('error');
+export function classifyTeardown({ gateway, chrome }) {
+  const errored = [gateway, chrome].includes('error');
   return errored ? 'partial' : 'down';
 }
 
@@ -38,10 +32,10 @@ export function listenerPidCommand(platform, port) {
  *   win32 -> scan `netstat -ano` rows; keep TCP + LISTENING rows whose LOCAL
  *            address (column 2) ends in `:port`, take the trailing PID column.
  *   posix -> `lsof -t` already prints one PID per line, pre-filtered by port.
- * Returns numbers, deduped, in first-seen order. `port` (default 9223, the proxy
+ * Returns numbers, deduped, in first-seen order. `port` (default 3222, the gateway
  * port) is only consulted for the win32 netstat scan.
  */
-export function parseListenerPids(platform, output, port = 9223) {
+export function parseListenerPids(platform, output, port = 3222) {
   const text = String(output || '');
   const pids = [];
   const push = (value) => {

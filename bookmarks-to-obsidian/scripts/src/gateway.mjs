@@ -1,7 +1,7 @@
 // Talk to the chrome-bookmarks-gateway and resolve folders within the tree.
 
-const RPC_URL = 'http://localhost:3000/rpc';
-const BASE_URL = 'http://localhost:3000';
+const RPC_URL = 'http://localhost:3222/rpc';
+const BASE_URL = 'http://localhost:3222';
 
 /** GET /syncz — { ok, status, body }. status 200 = synced, 503 = not synced. */
 export async function checkGateway(baseUrl = BASE_URL) {

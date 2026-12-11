@@ -33,18 +33,18 @@ The skill brings its own dependency stack up (see Workflow step 1), but four
 things cannot be scripted and must exist first — the bootstrap detects each and
 tells the user what to do:
 
-- **Docker installed and running.** A skill cannot install Docker Desktop or
-  start its daemon. Bootstrap reports `docker-unavailable` when it is down.
+- **A built checkout of the gateway.** The gateway is a Node program
+  (`dist/index.js` of `JuliusGruber/chrome-bookmarks-gateway`, built with
+  `npm ci && npm run build`) that bootstrap starts natively; its path is the
+  `gatewayEntry` config key. Bootstrap reports `gateway-not-found` when the key
+  is unset or the file is missing.
 - **Chrome or Chromium installed.** Bootstrap reports `chrome-not-found` when no
   browser is located. (Set `CBG_CHROME`/`CHROME_PATH` to point at a non-standard
   install.)
 - **One-time Google sign-in + bookmark sync** in the dedicated Chrome window the
   bootstrap opens. Until done, `/syncz` returns `503` (`not-synced`). This is the
   single irreducible manual step on every fresh machine.
-- **Internet for the first image pull** of `pvoronin/chrome-bookmarks-gateway:0.3.0`.
-
-> **Apple Silicon (arm64):** the pinned gateway image is amd64-only; on Apple
-> Silicon it runs under Docker Desktop's emulation (slower but functional).
+- **Node 20+**, which also runs the gateway. No Docker is involved.
 
 ## Configuration
 
@@ -59,8 +59,10 @@ wipes them. Read/write it via the bundled CLI, run from the skill folder:
 
 Fields: `vault` (Obsidian vault root), `folder` (default `Mobile Lesezeichen/AI`),
 `inbox` (default `Clippings`), `filed` (the folder for filed notes, default
-`Articles`), `consentedAt`. `inbox` and `filed` are vault-relative; when one is
-set, pass it to the scripts as `--inbox` / `--filed`.
+`Articles`), `gatewayEntry` (path to the gateway's built `dist/index.js`),
+`chromeProfileDir` (profile folder of the dedicated Chrome; default
+`chrome-profile` in the config dir), `consentedAt`. `inbox` and `filed` are
+vault-relative; when one is set, pass it to the scripts as `--inbox` / `--filed`.
 
 **First use:** if `vault` is unset, ask the user for their Obsidian vault path and
 validate it — the directory **must exist** (reject and re-ask if not); a missing
@@ -76,7 +78,7 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
   rendered and extracted with in-page Defuddle, and the tab is closed.
   `render.mjs` leaves the gateway's Chrome running *during* the import
   (connect/disconnect only); the skill explicitly tears the whole stack down —
-  container, proxy, and that Chrome — as its final step (Workflow step 9).
+  the gateway process and that Chrome — as its final step (Workflow step 9).
 - **Pick-the-better:** if the render is missing, below `--min-words`, or looks
   like a consent/paywall/JS shell, the importer also raw-fetches and keeps the
   better extraction. Each `imported` item reports `path`: `rendered` or
@@ -99,18 +101,20 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
 
 1. **Health-check, then self-bootstrap if down.** Run all commands from the
    skill's own folder.
-   - Health check: `curl -sS http://localhost:3000/syncz` → expect `{"ok":true}`.
+   - Health check: `curl -sS http://localhost:3222/syncz` → expect `{"ok":true}`.
    - **If it answers `{"ok":true}`** → the stack is up; go to step 2.
    - **If it is unreachable or returns `503`** → bring the stack up:
      1. **Consent.** Read `node scripts/src/bootstrap/config.mjs --get`. If `consentedAt`
-        is absent, explain once — bootstrap will *launch a dedicated Chrome,
-        start a local CDP proxy, and run a Docker container, binding ports
-        3000 / 9222 / 9223* — and ask permission. On **yes**:
+        is absent, explain once — bootstrap will *launch a dedicated Chrome and a
+        local gateway process, on loopback ports 3222 and 9222* — and ask
+        permission. On **yes**:
         `node scripts/src/bootstrap/config.mjs --consent`. On no, stop.
      2. **Bootstrap:** `node scripts/bootstrap.mjs`. It prints one JSON object; parse its
         `status` and branch:
         - `needs-consent` → consent was not recorded; do the consent step, retry.
-        - `docker-unavailable` → tell the user to install/start Docker Desktop; stop.
+        - `gateway-not-found` → no built gateway is configured. Tell the user to
+          clone and build `JuliusGruber/chrome-bookmarks-gateway`, then
+          `node scripts/src/bootstrap/config.mjs --set gatewayEntry=<path to dist/index.js>`; stop.
         - `chrome-not-found` → tell the user to install Chrome/Chromium (or set
           `CBG_CHROME`); stop.
         - `not-synced` → tell the user to sign into Google **and enable bookmark
@@ -169,9 +173,9 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
    ```
    node scripts/teardown.mjs
    ```
-   It prints one JSON object — `status` (`down` | `partial`) plus `container`,
-   `proxy`, `chrome`. Report it in one line, e.g. "Stack shut down." On
-   `status: "partial"`, name the component(s) reporting `error` (e.g. "the proxy
+   It prints one JSON object — `status` (`down` | `partial`) plus `gateway`,
+   `chrome`. Report it in one line, e.g. "Stack shut down." On
+   `status: "partial"`, name the component(s) reporting `error` (e.g. "the gateway
    did not stop"). This runs on **every** finish path: after an import, after the
    "No new bookmarks" stop (step 3), and after the user defers or declines
    everything without importing — the skill brought (or found) the stack up and is
@@ -180,7 +184,7 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
      **not** tear down — a real import is expected to follow, so keep the stack
      warm.
    - **No consent needed.** Teardown only touches the skill's own isolated stack
-     (container `cbg`, the proxy on `:9223`, the dedicated Chrome on `:9222`),
+     (the gateway process on `:3222`, the dedicated Chrome on `:9222`),
      never the user's everyday browser or data. Sign-in is preserved (Chrome is
      closed, not wiped), so the next `node scripts/bootstrap.mjs` relaunches a
      signed-in Chrome with no re-sync.
