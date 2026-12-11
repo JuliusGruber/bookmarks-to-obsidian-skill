@@ -64,17 +64,28 @@ This is a single-maintainer repository. **Commit directly to `main` and push to
 for changes here — this deliberately overrides the default "branch first when on
 the default branch" behavior.
 
-### Exception: `/implement-spec` and `/wayfinder`
+### Exception: skills that need branches
 
-These two skills need branches to work, so they may create them:
+These skills need branches to work, so they may create them:
 
 - `/implement-spec` may create its integration branch and one worktree and
   branch per ticket. Clean up the worktrees and ticket branches when the run
   ends.
 - `/wayfinder` may push its throwaway `research/<name>` branches.
+- `/prototype` may commit a finished prototype to a throwaway branch and push
+  it, so the prototype stays out of `main`.
+- A wide refactor planned by `/to-tickets` may use a shared integration branch
+  when its batches cannot stay green on their own.
 
-Pull requests stay off even here. When `/implement-spec` finishes, report the
-integration branch and merge it into `main` only once the maintainer says so.
+Pull requests stay off even here. Merge an integration branch into `main` only
+once the maintainer says so; throwaway branches are never merged.
+
+### Reference the issue in commits
+
+When a commit implements a GitHub issue, name it in the message: `Refs #12`
+for partial work, `Closes #12` on the commit that finishes it. Pushing to
+`main` then closes the ticket, and code review uses the reference to find the
+spec.
 
 ## Git commit messages — shell syntax
 
@@ -120,3 +131,19 @@ The five default triage labels are used unchanged: `needs-triage`, `needs-info`,
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Code review
+
+When a skill says to call `code-review`, call `mattpocock-skills:code-review`
+(the standards-and-spec review), not the built-in `code-review` or the
+`code-review:code-review` plugin.
+
+### Checks
+
+`npm test` at the repo root is the only automated check. The code is plain
+`.mjs` with no typecheck or lint step, so skip any "run typechecking"
+instruction. Run one test file with `npx vitest run test/<file>`.
+
+### Research notes
+
+`/research` saves its findings to `docs/research/<slug>.md`.
