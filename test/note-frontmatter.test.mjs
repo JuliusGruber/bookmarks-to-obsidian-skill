@@ -5,6 +5,7 @@ import {
   noteBody,
   editTags,
   addTags,
+  tagsProblem,
 } from '../bookmarks-to-obsidian/scripts/src/note-frontmatter.mjs';
 import { buildFrontmatter } from '../bookmarks-to-obsidian/scripts/src/frontmatter.mjs';
 
@@ -98,6 +99,74 @@ describe('addTags', () => {
   it('adds frontmatter to a note that has none, leaving the text intact', () => {
     expect(addTags('just text\n', ['topic/mcp']))
       .toBe('---\ntags:\n  - "topic/mcp"\n---\njust text\n');
+  });
+});
+
+describe('a tag edit never corrupts a note', () => {
+  it('reads a flow list that spans lines and turns it into a block list', () => {
+    const note = '---\ntitle: A\ntags: [clippings,\n  bookmark-import]\nx: 1\n---\nBody\n';
+    expect(readTags(note)).toEqual(['clippings', 'bookmark-import']);
+    expect(tagsProblem(note)).toBe(null);
+    expect(addTags(note, ['topic/mcp'])).toBe(
+      '---\ntitle: A\ntags:\n  - "clippings"\n  - "bookmark-import"\n  - "topic/mcp"\nx: 1\n---\nBody\n',
+    );
+  });
+
+  it('keeps the comment behind a one-line flow list or single value', () => {
+    expect(addTags('---\ntags: [a, b]  # mine\nx: 1\n---\nBody\n', ['topic/mcp']))
+      .toBe('---\ntags:  # mine\n  - "a"\n  - "b"\n  - "topic/mcp"\nx: 1\n---\nBody\n');
+    expect(addTags('---\ntags: solo # mine\n---\nBody\n', ['topic/mcp']))
+      .toBe('---\ntags:  # mine\n  - "solo"\n  - "topic/mcp"\n---\nBody\n');
+  });
+
+  it('reads and edits a note that starts with a BOM, and keeps the BOM', () => {
+    const note = '﻿---\ntitle: A\ntags:\n  - clippings\n---\nBody\n';
+    expect(readTags(note)).toEqual(['clippings']);
+    expect(readProperty(note, 'title')).toBe('A');
+    expect(noteBody(note)).toBe('Body\n');
+    expect(addTags(note, ['topic/mcp'])).toBe('﻿---\ntitle: A\ntags:\n  - clippings\n  - topic/mcp\n---\nBody\n');
+    expect(addTags('﻿just text\n', ['topic/mcp'])).toBe('﻿---\ntags:\n  - "topic/mcp"\n---\njust text\n');
+  });
+
+  it('reads past a comment, a blank line and an empty item in the list and keeps them', () => {
+    const note = '---\ntags:\n  - clippings\n  # note to self\n\n  - bookmark-import\n  -\n  - other\nx: 1\n---\nBody\n';
+    expect(readTags(note)).toEqual(['clippings', 'bookmark-import', 'other']);
+    expect(addTags(note, ['topic/mcp'])).toBe(
+      '---\ntags:\n  - clippings\n  # note to self\n\n  - bookmark-import\n  -\n  - other\n  - topic/mcp\nx: 1\n---\nBody\n',
+    );
+    // A comment stays in the list when the tag before or after it goes.
+    expect(editTags(note, (tags) => tags.filter((t) => t !== 'bookmark-import'))).toBe(
+      '---\ntags:\n  - clippings\n  # note to self\n\n  -\n  - other\nx: 1\n---\nBody\n',
+    );
+  });
+
+  it('does not take a comment or blank line after the list for part of it', () => {
+    const note = '---\ntags:\n  - a\n\n# about x\nx: 1\n---\nBody\n';
+    expect(addTags(note, ['topic/mcp'])).toBe('---\ntags:\n  - a\n  - topic/mcp\n\n# about x\nx: 1\n---\nBody\n');
+  });
+
+  it.each([
+    ['a flow list with a comment between its lines', '---\ntags: [a, # first\n  b]\n---\nBody\n'],
+    ['a flow list that is not closed', '---\ntags: [a,\nx: 1\n---\nBody\n'],
+    ['a flow list with text behind it', '---\ntags: [a, b] c\n---\nBody\n'],
+    ['a nested flow list', '---\ntags: [a, [b, c]]\n---\nBody\n'],
+    ['a block scalar', '---\ntags: |\n  a\n  b\n---\nBody\n'],
+    ['a value that continues on the next line', '---\ntags: a\n  b\n---\nBody\n'],
+    ['a list item that continues on the next line', '---\ntags:\n  - a\n    b\n  - c\n---\nBody\n'],
+    ['a nested list', '---\ntags:\n  - a\n    - b\n---\nBody\n'],
+    ['a list item that is a mapping', '---\ntags:\n  - a: b\n---\nBody\n'],
+    ['a quoted tags key', '---\n"tags": [a]\n---\nBody\n'],
+    ['a tags key in another case', '---\nTags:\n  - a\n---\nBody\n'],
+    ['frontmatter that is not closed', '---\ntags:\n  - a\nBody\n'],
+  ])('refuses to edit %s', (_n, note) => {
+    expect(tagsProblem(note)).toBe('tags-not-editable');
+    expect(() => addTags(note, ['topic/mcp'])).toThrow(/tags-not-editable/);
+  });
+
+  it('finds no problem in the shapes it edits', () => {
+    for (const note of [IMPORTED, 'just text\n', '---\ntitle: x\n---\n', '---\ntags: [a, "b, c"]\n---\n', '---\ntags:\n- a\n---\n']) {
+      expect(tagsProblem(note)).toBe(null);
+    }
   });
 });
 
