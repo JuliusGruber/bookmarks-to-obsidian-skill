@@ -25,8 +25,9 @@ folder per note could not hold what the maintainer wanted to say about it.
 ## Consequences
 
 - The file explorer no longer shows subjects. Browsing goes through the tag pane
-  and a Base with views by Topic and by Verdict.
-- The Verdict is a `verdict` property, not a tag, so that a Base can group by it
-  and it stays outside the Taxonomy.
+  and a Base that lists all filed notes.
+- The old verdict folders (`GoodStuff`, `WildIdea`, `Slop`) have no successor.
+  The maintainer chose to drop the judgement and file those notes by subject
+  only.
 - With all filed notes in one folder, note file names must be unique across the
   whole vault, not only within the Inbox.
