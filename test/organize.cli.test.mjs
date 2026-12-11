@@ -83,6 +83,37 @@ describe('organize.mjs', () => {
     expect(existsSync(join(vault, 'Clippings/A.md'))).toBe(true);
   });
 
+  it('digest --topic digests the notes of one Topic, and file --topic re-files them where they are', async () => {
+    await put('Articles/A.md', 'Alpha', ['topic/agents']);
+    await put('Articles/B.md', 'Beta', ['topic/agents/loops']);
+    await put('Clippings/C.md', 'Gamma');
+
+    const digest = run(['digest', '--vault', vault, '--topic', 'topic/agents']);
+    expect(digest.code).toBe(0);
+    expect(digest.json.topic).toBe('topic/agents');
+    expect(digest.json.notes.map((n) => n.file)).toEqual(['Articles/A.md', 'Articles/B.md']);
+
+    const plan = JSON.stringify({ notes: [{ file: 'Articles/A.md', topics: ['topic/subagents'] }] });
+    const args = ['file', '--vault', vault, '--topic', 'topic/agents', '--plan', '-'];
+
+    const dry = run([...args, '--dry-run'], plan);
+    expect(dry.code).toBe(0);
+    expect(dry.json).toMatchObject({ ok: true, dryRun: true, refiled: [{ file: 'Articles/A.md' }] });
+    expect(await readFile(join(vault, 'Articles/A.md'), 'utf8')).toContain('topic/agents');
+
+    const real = run(args, plan);
+    expect(real.code).toBe(0);
+    expect(real.json.kept).toMatchObject([{ file: 'Articles/B.md' }]);
+    const text = await readFile(join(vault, 'Articles/A.md'), 'utf8');
+    expect(text).toContain('  - "topic/subagents"\n');
+    expect(text).not.toContain('topic/agents');
+
+    const refused = run(args, JSON.stringify({ notes: [{ file: 'Articles/B.md', topics: ['topic/Bad'] }] }));
+    expect(refused.code).toBe(2);
+    expect(refused.json).toMatchObject({ ok: false, error: 'plan-refused' });
+    expect(run(['digest', '--vault', vault, '--topic', 'agents']).code).toBe(2);
+  });
+
   it('rewrite previews with --dry-run, then replaces the Topic on every note', async () => {
     await put('Articles/A.md', 'Alpha', ['topic/looping']);
     const args = ['rewrite', '--vault', vault, '--from', 'topic/looping', '--to', 'topic/agent-loops'];

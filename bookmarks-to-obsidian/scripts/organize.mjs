@@ -15,12 +15,13 @@ import { isAbsolute, resolve } from 'node:path';
 import {
   taxonomyReport,
   inboxDigest,
+  topicDigest,
   applyFilingPlan,
   DEFAULT_INBOX,
   DEFAULT_FILED,
 } from './src/filing.mjs';
 import { DIGEST_MIN_WORDS, DIGEST_WORDS } from './src/digest.mjs';
-import { rewriteTopic, readDeclined, declineSuggestion, SUGGESTION_KINDS } from './src/reorganize.mjs';
+import { applyRefilingPlan, rewriteTopic, readDeclined, declineSuggestion, SUGGESTION_KINDS } from './src/reorganize.mjs';
 import { createBase } from './src/base.mjs';
 
 const HELP = `organize — file the notes of an Obsidian vault by Topic.
@@ -47,6 +48,10 @@ Options:
   --filed <subpath>      Vault-relative folder for filed notes (default: ${DEFAULT_FILED}).
   --plan <file|->        file: the plan as a JSON file, or - for stdin.
                          { "notes": [ { "file": "Note.md", "topics": ["topic/mcp"] } ] }
+  --topic <topic>        digest, file: split a Topic. digest covers the notes of that
+                         Topic (Subtopics included) instead of the Inbox; file replaces
+                         it by the plan's Topics on each note, which stays in its folder.
+                         The plan's "file" is then the vault-relative path from the digest.
   --dry-run              file, rewrite, base: print what would happen, change nothing.
   --from <topic>         rewrite: the Topic to replace, e.g. topic/looping.
   --to <topic>           rewrite: the Topic that replaces it.
@@ -81,6 +86,7 @@ function parseArgs(argv) {
       case '--dry-run': opts.dryRun = true; break;
       case '--from': opts.from = next(); break;
       case '--to': opts.to = next(); break;
+      case '--topic': opts.topic = next(); break;
       case '--kind': opts.kind = next(); break;
       case '--topics': opts.topics = next(); break;
       case '--words': opts.words = Number(next()); break;
@@ -125,10 +131,13 @@ async function readPlan(spec) {
 
 const COMMANDS = {
   taxonomy: (vault) => taxonomyReport(vault),
-  digest: (vault, opts) => inboxDigest(vault, { inbox: opts.inbox, words: opts.words, minWords: opts.minWords }),
+  digest: (vault, opts) => (opts.topic
+    ? topicDigest(vault, opts.topic, { words: opts.words, minWords: opts.minWords })
+    : inboxDigest(vault, { inbox: opts.inbox, words: opts.words, minWords: opts.minWords })),
   file: async (vault, opts) => {
     if (!opts.plan) return fail('missing-plan', 'Pass --plan <file> or --plan - for stdin.');
     const plan = await readPlan(opts.plan);
+    if (opts.topic) return applyRefilingPlan(vault, opts.topic, plan, { dryRun: opts.dryRun });
     return applyFilingPlan(vault, plan, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun });
   },
   rewrite: (vault, opts) => {
