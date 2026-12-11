@@ -217,14 +217,9 @@ async function main() {
   }
 
   // 3. Dedup state: vault scan (truth) + manifest (provenance/fast path).
-  const { urls: vaultSet, content: contentIndex } = await scanVault(vaultAbs, { content: opts.contentDedup });
+  //    existingNames holds every note name in the whole vault, not only the inbox.
+  const { urls: vaultSet, content: contentIndex, names: existingNames } = await scanVault(vaultAbs, { content: opts.contentDedup });
   const manifest = await readManifest(manifestPath);
-  let existingNames = new Set();
-  try {
-    existingNames = new Set((await readdir(inboxAbs)).filter((n) => n.toLowerCase().endsWith('.md')));
-  } catch {
-    /* inbox not created yet */
-  }
 
   // 4. Classify into new vs already-decided — the single definition of "new".
   const { newItems, decided } = classifyBookmarks(bookmarks, {
