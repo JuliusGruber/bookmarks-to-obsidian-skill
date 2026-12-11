@@ -21,6 +21,7 @@ import {
 } from './src/filing.mjs';
 import { DIGEST_MIN_WORDS, DIGEST_WORDS } from './src/digest.mjs';
 import { rewriteTopic, readDeclined, declineSuggestion, SUGGESTION_KINDS } from './src/reorganize.mjs';
+import { createBase } from './src/base.mjs';
 
 const HELP = `organize — file the notes of an Obsidian vault by Topic.
 
@@ -35,6 +36,8 @@ Commands:
                          Topic --from by --to on every note, Subtopics included.
   declined               List the declined Reorganization suggestions. Read-only.
   decline                Record a declined suggestion (--kind, --topics).
+  base                   Create the Base for filed notes at the vault root
+                         (<filed>.base) unless it exists. Never overwrites it.
 
 Required:
   --vault <path>         Absolute path to the Obsidian vault root.
@@ -44,7 +47,7 @@ Options:
   --filed <subpath>      Vault-relative folder for filed notes (default: ${DEFAULT_FILED}).
   --plan <file|->        file: the plan as a JSON file, or - for stdin.
                          { "notes": [ { "file": "Note.md", "topics": ["topic/mcp"] } ] }
-  --dry-run              file, rewrite: print what would happen, change nothing.
+  --dry-run              file, rewrite, base: print what would happen, change nothing.
   --from <topic>         rewrite: the Topic to replace, e.g. topic/looping.
   --to <topic>           rewrite: the Topic that replaces it.
   --kind <kind>          decline: ${SUGGESTION_KINDS.join(' | ')}.
@@ -137,6 +140,7 @@ const COMMANDS = {
     const topics = (opts.topics || '').split(',').map((t) => t.trim()).filter(Boolean);
     return declineSuggestion(vault, { kind: opts.kind, topics }, { inbox: opts.inbox });
   },
+  base: (vault, opts) => createBase(vault, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun }),
 };
 
 async function main() {

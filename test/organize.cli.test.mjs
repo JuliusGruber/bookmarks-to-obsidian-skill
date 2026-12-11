@@ -137,6 +137,28 @@ describe('organize.mjs', () => {
     expect(bad.json.error).toBe('suggestion-refused');
   });
 
+  it('base creates the Base once, for the folders named by --inbox and --filed', async () => {
+    const args = ['base', '--vault', vault, '--inbox', 'Inbox', '--filed', 'Read'];
+
+    const dry = run([...args, '--dry-run']);
+    expect(dry.code).toBe(0);
+    expect(dry.json).toEqual({ ok: true, dryRun: true, base: 'Read.base', created: true });
+    expect(existsSync(join(vault, 'Read.base'))).toBe(false);
+
+    const real = run(args);
+    expect(real.code).toBe(0);
+    expect(real.json).toEqual({ ok: true, dryRun: false, base: 'Read.base', created: true });
+    const text = await readFile(join(vault, 'Read.base'), 'utf8');
+    expect(text).toContain('file.inFolder("Read")');
+    expect(text).toContain('file.inFolder("Inbox")');
+
+    await writeFile(join(vault, 'Read.base'), 'edited by hand', 'utf8');
+    const again = run(args);
+    expect(again.code).toBe(0);
+    expect(again.json.created).toBe(false);
+    expect(await readFile(join(vault, 'Read.base'), 'utf8')).toBe('edited by hand');
+  });
+
   it('reports a missing vault, an unknown command and an unreadable plan as JSON errors', async () => {
     expect(run(['taxonomy']).json.error).toBe('missing-vault');
     expect(run(['taxonomy', '--vault', join(vault, 'nope')]).json.error).toBe('vault-not-found');

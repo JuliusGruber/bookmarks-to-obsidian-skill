@@ -311,6 +311,20 @@ approved or declined on its own.
 `rewrite`, `declined` and `decline` take `--vault`, and `--inbox` when the
 config sets it, like the Filing commands.
 
+### The Base for filed notes
+
+After applying the plan (step 5), run
+`node scripts/organize.mjs base --vault "<vault>"`, with the same `--inbox` /
+`--filed` as the other commands. It creates an Obsidian Base at the vault root,
+named after the folder for filed notes (`Articles.base`), with two views: all
+filed notes, newest first, with title, Topics, author, source and creation date,
+and the notes still in the Inbox. `--dry-run` previews it and creates nothing.
+
+The Base is created once. `created: false` means it already exists and was left
+untouched. From then on it is **the maintainer's to edit**: never overwrite,
+regenerate or delete it, also when its content differs from what the command
+would write. Mention it in the summary only when `created` is `true`.
+
 ## Report statuses
 
 | status | meaning |
