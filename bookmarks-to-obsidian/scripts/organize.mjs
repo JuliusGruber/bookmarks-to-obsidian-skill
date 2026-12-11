@@ -20,6 +20,7 @@ import {
   DEFAULT_FILED,
 } from './src/filing.mjs';
 import { DIGEST_MIN_WORDS, DIGEST_WORDS } from './src/digest.mjs';
+import { folderReport, applyMigration } from './src/migration.mjs';
 
 const HELP = `organize — file the notes of an Obsidian vault by Topic.
 
@@ -30,6 +31,12 @@ Commands:
                          first words of every note in the Inbox. Read-only.
   file                   Apply a Filing plan: add the Topic tags and move each note
                          from the Inbox to the folder for filed notes.
+  folders                Folder report for the migration: every folder below the
+                         folder for filed notes with its note count and sample
+                         titles. Read-only.
+  migrate                Apply a migration mapping: per folder, either tag its notes
+                         with a Topic and move them to the flat folder for filed
+                         notes, or move them to the Inbox. Removes emptied folders.
 
 Required:
   --vault <path>         Absolute path to the Obsidian vault root.
@@ -39,7 +46,10 @@ Options:
   --filed <subpath>      Vault-relative folder for filed notes (default: ${DEFAULT_FILED}).
   --plan <file|->        file: the plan as a JSON file, or - for stdin.
                          { "notes": [ { "file": "Note.md", "topics": ["topic/mcp"] } ] }
-  --dry-run              file: print what would happen, change nothing.
+  --mapping <file|->     migrate: the mapping as a JSON file, or - for stdin.
+                         { "folders": [ { "folder": "RalpLoop", "topic": "topic/agent-loops" },
+                                        { "folder": "GoodStuff", "fileIndividually": true } ] }
+  --dry-run              file, migrate: print what would happen, change nothing.
   --words <N>            digest: words in each excerpt (default: ${DIGEST_WORDS}).
   --min-words <N>        digest: below this a note is marked tooShort (default: ${DIGEST_MIN_WORDS}).
   -h, --help             Show this help.
@@ -53,6 +63,7 @@ function parseArgs(argv) {
     inbox: DEFAULT_INBOX,
     filed: DEFAULT_FILED,
     plan: null,
+    mapping: null,
     dryRun: false,
     words: DIGEST_WORDS,
     minWords: DIGEST_MIN_WORDS,
@@ -66,6 +77,7 @@ function parseArgs(argv) {
       case '--inbox': opts.inbox = next(); break;
       case '--filed': opts.filed = next(); break;
       case '--plan': opts.plan = next(); break;
+      case '--mapping': opts.mapping = next(); break;
       case '--dry-run': opts.dryRun = true; break;
       case '--words': opts.words = Number(next()); break;
       case '--min-words': opts.minWords = Number(next()); break;
@@ -114,6 +126,12 @@ const COMMANDS = {
     if (!opts.plan) return fail('missing-plan', 'Pass --plan <file> or --plan - for stdin.');
     const plan = await readPlan(opts.plan);
     return applyFilingPlan(vault, plan, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun });
+  },
+  folders: (vault, opts) => folderReport(vault, { inbox: opts.inbox, filed: opts.filed }),
+  migrate: async (vault, opts) => {
+    if (!opts.mapping) return fail('missing-mapping', 'Pass --mapping <file> or --mapping - for stdin.');
+    const mapping = await readPlan(opts.mapping);
+    return applyMigration(vault, mapping, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun });
   },
 };
 
