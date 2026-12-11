@@ -20,6 +20,7 @@ import {
   DEFAULT_FILED,
 } from './src/filing.mjs';
 import { DIGEST_MIN_WORDS, DIGEST_WORDS } from './src/digest.mjs';
+import { createBase } from './src/base.mjs';
 
 const HELP = `organize — file the notes of an Obsidian vault by Topic.
 
@@ -30,6 +31,8 @@ Commands:
                          first words of every note in the Inbox. Read-only.
   file                   Apply a Filing plan: add the Topic tags and move each note
                          from the Inbox to the folder for filed notes.
+  base                   Create the Base for filed notes at the vault root
+                         (<filed>.base) unless it exists. Never overwrites it.
 
 Required:
   --vault <path>         Absolute path to the Obsidian vault root.
@@ -39,7 +42,7 @@ Options:
   --filed <subpath>      Vault-relative folder for filed notes (default: ${DEFAULT_FILED}).
   --plan <file|->        file: the plan as a JSON file, or - for stdin.
                          { "notes": [ { "file": "Note.md", "topics": ["topic/mcp"] } ] }
-  --dry-run              file: print what would happen, change nothing.
+  --dry-run              file, base: print what would happen, change nothing.
   --words <N>            digest: words in each excerpt (default: ${DIGEST_WORDS}).
   --min-words <N>        digest: below this a note is marked tooShort (default: ${DIGEST_MIN_WORDS}).
   -h, --help             Show this help.
@@ -115,6 +118,7 @@ const COMMANDS = {
     const plan = await readPlan(opts.plan);
     return applyFilingPlan(vault, plan, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun });
   },
+  base: (vault, opts) => createBase(vault, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun }),
 };
 
 async function main() {
