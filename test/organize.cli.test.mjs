@@ -83,6 +83,82 @@ describe('organize.mjs', () => {
     expect(existsSync(join(vault, 'Clippings/A.md'))).toBe(true);
   });
 
+  it('rewrite previews with --dry-run, then replaces the Topic on every note', async () => {
+    await put('Articles/A.md', 'Alpha', ['topic/looping']);
+    const args = ['rewrite', '--vault', vault, '--from', 'topic/looping', '--to', 'topic/agent-loops'];
+
+    const dry = run([...args, '--dry-run']);
+    expect(dry.code).toBe(0);
+    expect(dry.json).toMatchObject({ ok: true, dryRun: true, changed: [{ file: 'Articles/A.md' }] });
+    expect(await readFile(join(vault, 'Articles/A.md'), 'utf8')).toContain('topic/looping');
+
+    const real = run(args);
+    expect(real.code).toBe(0);
+    expect(real.json.changed).toHaveLength(1);
+    const text = await readFile(join(vault, 'Articles/A.md'), 'utf8');
+    expect(text).toContain('  - "topic/agent-loops"\n');
+    expect(text).not.toContain('topic/looping');
+  });
+
+  it('rewrite exits 2 when the rewrite is refused or a Topic is missing', async () => {
+    await put('Articles/A.md', 'Alpha', ['topic/looping']);
+
+    const refused = run(['rewrite', '--vault', vault, '--from', 'topic/looping', '--to', 'topic/Agent Loops']);
+    expect(refused.code).toBe(2);
+    expect(refused.json).toMatchObject({ ok: false, error: 'rewrite-refused' });
+
+    const missing = run(['rewrite', '--vault', vault, '--from', 'topic/looping']);
+    expect(missing.code).toBe(2);
+    expect(missing.json.error).toBe('missing-topics');
+    expect(await readFile(join(vault, 'Articles/A.md'), 'utf8')).toContain('topic/looping');
+  });
+
+  it('decline stores a declined suggestion in the given Inbox and declined reads it back', async () => {
+    await put('Articles/A.md', 'Alpha', ['topic/looping']);
+    expect(run(['declined', '--vault', vault, '--inbox', 'Inbox']).json.declined).toEqual([]);
+
+    const stored = run(['decline', '--vault', vault, '--inbox', 'Inbox', '--kind', 'merge',
+      '--topics', 'topic/looping, topic/agent-loops']);
+    expect(stored.code).toBe(0);
+    expect(existsSync(join(vault, 'Inbox/.declined-suggestions.json'))).toBe(true);
+
+    const { code, json } = run(['declined', '--vault', vault, '--inbox', 'Inbox']);
+    expect(code).toBe(0);
+    expect(json.declined).toMatchObject([{
+      kind: 'merge',
+      topics: [
+        { topic: 'topic/looping', count: 1, countNow: 1 },
+        { topic: 'topic/agent-loops', count: 0, countNow: 0 },
+      ],
+    }]);
+
+    const bad = run(['decline', '--vault', vault, '--kind', 'shuffle', '--topics', 'topic/looping']);
+    expect(bad.code).toBe(2);
+    expect(bad.json.error).toBe('suggestion-refused');
+  });
+
+  it('base creates the Base once, for the folders named by --inbox and --filed', async () => {
+    const args = ['base', '--vault', vault, '--inbox', 'Inbox', '--filed', 'Read'];
+
+    const dry = run([...args, '--dry-run']);
+    expect(dry.code).toBe(0);
+    expect(dry.json).toEqual({ ok: true, dryRun: true, base: 'Read.base', created: true });
+    expect(existsSync(join(vault, 'Read.base'))).toBe(false);
+
+    const real = run(args);
+    expect(real.code).toBe(0);
+    expect(real.json).toEqual({ ok: true, dryRun: false, base: 'Read.base', created: true });
+    const text = await readFile(join(vault, 'Read.base'), 'utf8');
+    expect(text).toContain('file.inFolder("Read")');
+    expect(text).toContain('file.inFolder("Inbox")');
+
+    await writeFile(join(vault, 'Read.base'), 'edited by hand', 'utf8');
+    const again = run(args);
+    expect(again.code).toBe(0);
+    expect(again.json.created).toBe(false);
+    expect(await readFile(join(vault, 'Read.base'), 'utf8')).toBe('edited by hand');
+  });
+
   it('reports a missing vault, an unknown command and an unreadable plan as JSON errors', async () => {
     expect(run(['taxonomy']).json.error).toBe('missing-vault');
     expect(run(['taxonomy', '--vault', join(vault, 'nope')]).json.error).toBe('vault-not-found');

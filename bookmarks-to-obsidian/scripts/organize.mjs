@@ -20,6 +20,8 @@ import {
   DEFAULT_FILED,
 } from './src/filing.mjs';
 import { DIGEST_MIN_WORDS, DIGEST_WORDS } from './src/digest.mjs';
+import { rewriteTopic, readDeclined, declineSuggestion, SUGGESTION_KINDS } from './src/reorganize.mjs';
+import { createBase } from './src/base.mjs';
 import { folderReport, applyMigration } from './src/migration.mjs';
 
 const HELP = `organize — file the notes of an Obsidian vault by Topic.
@@ -31,6 +33,12 @@ Commands:
                          first words of every note in the Inbox. Read-only.
   file                   Apply a Filing plan: add the Topic tags and move each note
                          from the Inbox to the folder for filed notes.
+  rewrite                Apply a tag rewrite (merge, rename, nest, lift): replace the
+                         Topic --from by --to on every note, Subtopics included.
+  declined               List the declined Reorganization suggestions. Read-only.
+  decline                Record a declined suggestion (--kind, --topics).
+  base                   Create the Base for filed notes at the vault root
+                         (<filed>.base) unless it exists. Never overwrites it.
   folders                Folder report for the migration: every folder below the
                          folder for filed notes with its note count and sample
                          titles. Read-only.
@@ -46,10 +54,14 @@ Options:
   --filed <subpath>      Vault-relative folder for filed notes (default: ${DEFAULT_FILED}).
   --plan <file|->        file: the plan as a JSON file, or - for stdin.
                          { "notes": [ { "file": "Note.md", "topics": ["topic/mcp"] } ] }
+  --dry-run              file, rewrite, base, migrate: print what would happen, change nothing.
+  --from <topic>         rewrite: the Topic to replace, e.g. topic/looping.
+  --to <topic>           rewrite: the Topic that replaces it.
+  --kind <kind>          decline: ${SUGGESTION_KINDS.join(' | ')}.
+  --topics <a,b>         decline: the Topics involved, comma-separated.
   --mapping <file|->     migrate: the mapping as a JSON file, or - for stdin.
                          { "folders": [ { "folder": "RalpLoop", "topic": "topic/agent-loops" },
                                         { "folder": "GoodStuff", "fileIndividually": true } ] }
-  --dry-run              file, migrate: print what would happen, change nothing.
   --words <N>            digest: words in each excerpt (default: ${DIGEST_WORDS}).
   --min-words <N>        digest: below this a note is marked tooShort (default: ${DIGEST_MIN_WORDS}).
   -h, --help             Show this help.
@@ -79,6 +91,10 @@ function parseArgs(argv) {
       case '--plan': opts.plan = next(); break;
       case '--mapping': opts.mapping = next(); break;
       case '--dry-run': opts.dryRun = true; break;
+      case '--from': opts.from = next(); break;
+      case '--to': opts.to = next(); break;
+      case '--kind': opts.kind = next(); break;
+      case '--topics': opts.topics = next(); break;
       case '--words': opts.words = Number(next()); break;
       case '--min-words': opts.minWords = Number(next()); break;
       case '-h': case '--help': opts.help = true; break;
@@ -127,6 +143,16 @@ const COMMANDS = {
     const plan = await readPlan(opts.plan);
     return applyFilingPlan(vault, plan, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun });
   },
+  rewrite: (vault, opts) => {
+    if (!opts.from || !opts.to) return fail('missing-topics', 'Pass --from <topic> and --to <topic>.');
+    return rewriteTopic(vault, { from: opts.from, to: opts.to }, { dryRun: opts.dryRun });
+  },
+  declined: (vault, opts) => readDeclined(vault, { inbox: opts.inbox }),
+  decline: (vault, opts) => {
+    const topics = (opts.topics || '').split(',').map((t) => t.trim()).filter(Boolean);
+    return declineSuggestion(vault, { kind: opts.kind, topics }, { inbox: opts.inbox });
+  },
+  base: (vault, opts) => createBase(vault, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun }),
   folders: (vault, opts) => folderReport(vault, { inbox: opts.inbox, filed: opts.filed }),
   migrate: async (vault, opts) => {
     if (!opts.mapping) return fail('missing-mapping', 'Pass --mapping <file> or --mapping - for stdin.');
