@@ -4,9 +4,8 @@
 // It is created once and never overwritten: after that the file is the
 // maintainer's to edit.
 import { writeFile } from 'node:fs/promises';
-import { join, isAbsolute, resolve } from 'node:path';
-import { pathExists, vaultPath } from './vault.mjs';
-import { DEFAULT_INBOX, DEFAULT_FILED } from './filing.mjs';
+import { join } from 'node:path';
+import { DEFAULT_INBOX, DEFAULT_FILED, absPath, pathExists, vaultPath } from './vault.mjs';
 
 /** Vault-relative folder as Obsidian writes it: forward slashes, no outer ones. */
 const folderPath = (folder) => vaultPath(String(folder ?? '')).replace(/^\/+|\/+$/g, '');
@@ -41,7 +40,7 @@ function view(name, folder) {
  * The content of the Base: only notes (an Inbox also holds images), and two
  * table views that filter by folder. The Topics column is the `tags` property.
  */
-export function baseContent({ inbox = DEFAULT_INBOX, filed = DEFAULT_FILED } = {}) {
+function baseContent({ inbox = DEFAULT_INBOX, filed = DEFAULT_FILED } = {}) {
   return [
     'filters:',
     '  and:',
@@ -78,7 +77,7 @@ export async function createBase(vault, {
   filed = DEFAULT_FILED,
   dryRun = false,
 } = {}) {
-  const vaultAbs = isAbsolute(vault) ? vault : resolve(vault);
+  const vaultAbs = absPath(vault);
   const name = folderPath(filed).split('/').pop();
   if (!name) return { ok: false, error: 'no-filed-folder', dryRun };
 

@@ -4,38 +4,42 @@
 // suggests, the maintainer approves or declines; the scripts carry out an
 // approved rewrite and remember the declined suggestions. They decide nothing.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { join, isAbsolute, resolve } from 'node:path';
-import { TOPIC_PREFIX, isTopicTag, isUnderTopic, topicProblem, topicAncestors } from './topics.mjs';
-import { readTags, readProperty, editTags } from './note-frontmatter.mjs';
-import { listNotes, vaultPath } from './vault.mjs';
-import { taxonomyReport, planProblems, DEFAULT_INBOX } from './filing.mjs';
+import { join } from 'node:path';
+import { TOPIC_PREFIX, isTopicTag, isUnderTopic, topicProblem } from './topics.mjs';
+import { readTags, editTags, tagsProblem } from './note-frontmatter.mjs';
+import { DEFAULT_INBOX, absPath, isNoteName, noteKey, titleOf, listNotes, vaultPath } from './vault.mjs';
+import { taxonomyReport, planProblems, newTopicsTracker } from './filing.mjs';
 
-export const DECLINED_FILE = '.declined-suggestions.json';
+const DECLINED_FILE = '.declined-suggestions.json';
 export const SUGGESTION_KINDS = ['merge', 'rename', 'nest', 'lift', 'split'];
 
-const abs = (p) => (isAbsolute(p) ? p : resolve(p));
-const titleOf = (text, name) => readProperty(text, 'title') || name.replace(/\.md$/i, '');
+/**
+ * `tags` without the parent tags an edit made redundant: a Topic goes when the
+ * list also holds one of its Subtopics and `isNew` is true for either of the
+ * two. A Subtopic note carries no parent tag; a pair the edit did not touch is
+ * left as the maintainer wrote it.
+ */
+function dropRedundantParents(tags, isNew) {
+  const redundant = (tag) => isTopicTag(tag) && tags.some((other) => (
+    other !== tag && isUnderTopic(other, tag) && (isNew(tag) || isNew(other))
+  ));
+  return [...new Set(tags.filter((tag) => !redundant(tag)))];
+}
 
 /**
  * The note's tags after the rewrite. `from` becomes `to` and a Subtopic of
- * `from` moves along. Where the rewrite leaves a note with a Topic and one of
- * its own Subtopics, the parent tag goes: a Subtopic note carries no parent tag.
+ * `from` moves along; a parent tag the rewrite made redundant goes.
  */
 function rewriteTags(tags, from, to) {
   const produced = new Set();
   const mapped = tags.map((tag) => {
-    if (tag !== from && !tag.startsWith(`${from}/`)) return tag;
+    if (!isUnderTopic(tag, from)) return tag;
     const next = to + tag.slice(from.length);
     produced.add(next);
     return next;
   });
   if (!produced.size) return { tags, produced };
-  const redundant = (tag) => isTopicTag(tag) && mapped.some((other) => (
-    isTopicTag(other)
-    && topicAncestors(other).includes(tag)
-    && (produced.has(tag) || produced.has(other))
-  ));
-  return { tags: [...new Set(mapped.filter((tag) => !redundant(tag)))], produced };
+  return { tags: dropRedundantParents(mapped, (tag) => produced.has(tag)), produced };
 }
 
 /**
@@ -48,8 +52,10 @@ function rewriteTags(tags, from, to) {
  * Everything is checked first. When `to` is malformed, or a carried Subtopic
  * would end up deeper than two levels, the result is { ok: false, error:
  * 'rewrite-refused', problems } and nothing changes. Otherwise { ok: true,
- * from, to, changed: [{ file, title, before, after }] } with the Topics of each
- * affected note before and after. A repeat finds no note left to change.
+ * from, to, changed: [{ file, title, before, after }], notEdited } with the
+ * Topics of each affected note before and after. `notEdited` lists the notes
+ * that carry `from` but whose tags cannot be edited safely (see tagsProblem);
+ * they are left untouched. A repeat finds no note left to change.
  * With { dryRun: true } the result is the same and nothing changes.
  */
 export async function rewriteTopic(vault, { from, to } = {}, { dryRun = false } = {}) {
@@ -64,15 +70,21 @@ export async function rewriteTopic(vault, { from, to } = {}, { dryRun = false } 
   if (toProblem) problems.push({ topic: to, problem: toProblem });
   if (problems.length) return refuse(problems);
   if (from === to) return refuse([{ topic: to, problem: 'same-topic' }]);
-  if (to.startsWith(`${from}/`)) return refuse([{ topic: to, problem: 'target-inside-source' }]);
+  if (isUnderTopic(to, from)) return refuse([{ topic: to, problem: 'target-inside-source' }]);
 
   // 1. Work out every note's new text before touching anything.
   const steps = [];
-  for (const n of await listNotes(abs(vault))) {
+  const notEdited = [];
+  for (const n of await listNotes(absPath(vault))) {
     const text = await readFile(n.path, 'utf8');
     const current = readTags(text);
     const { tags: next, produced } = rewriteTags(current, from, to);
     if (!produced.size) continue;
+    const tagsFault = tagsProblem(text);
+    if (tagsFault) {
+      notEdited.push({ file: n.rel, problem: tagsFault });
+      continue;
+    }
     for (const topic of produced) {
       const problem = topicProblem(topic);
       if (problem) problems.push({ file: n.rel, topic, problem });
@@ -97,7 +109,7 @@ export async function rewriteTopic(vault, { from, to } = {}, { dryRun = false } 
       if (step.next !== step.text) await writeFile(step.path, step.next, 'utf8');
     }
   }
-  return { ok: true, dryRun, from, to, changed: steps.map((s) => s.change) };
+  return { ok: true, dryRun, from, to, changed: steps.map((s) => s.change), notEdited };
 }
 
 /**
@@ -116,19 +128,13 @@ function refileTags(tags, topic, topics) {
     ...topics.filter((t) => !others.has(t)),
     ...tags.slice(at).filter(stay),
   ];
-  const redundant = (tag) => isTopicTag(tag) && merged.some((other) => (
-    isTopicTag(other)
-    && topicAncestors(other).includes(tag)
-    && (topics.includes(tag) || topics.includes(other))
-  ));
-  return [...new Set(merged.filter((tag) => !redundant(tag)))];
+  return dropRedundantParents(merged, (tag) => topics.includes(tag));
 }
-
-const isNotePath = (f) => typeof f === 'string' && /\.md$/i.test(f);
 
 /**
  * Apply the re-filing plan of a split: { notes: [{ file, topics: [...] }] },
- * where `file` is a note's vault-relative path as the Topic digest gives it.
+ * where `file` is a note's vault-relative path as the Topic digest gives it
+ * (case and the kind of slash are ignored).
  * On each note the Topic `topic` (and any Subtopic of it the note carries) is
  * replaced by the note's new Topics. Its other tags stay and the note does not
  * move; only the `tags` property changes. The new Topics may be Subtopics of
@@ -138,15 +144,17 @@ const isNotePath = (f) => typeof f === 'string' && /\.md$/i.test(f);
  * malformed Topic, a note that does not exist or a note that does not carry the
  * Topic, the result is { ok: false, error: 'plan-refused', problems } and
  * nothing changes. Otherwise { ok: true, topic, refiled, unchanged, kept,
- * newTopics }:
+ * notEdited, newTopics }:
  *   - refiled: each changed note with its Topics before and after;
  *   - unchanged: notes that already have exactly this outcome (a repeated plan);
  *   - kept: notes of the Topic that the plan leaves out; they keep it;
+ *   - notEdited: notes whose tags cannot be edited safely (see tagsProblem);
+ *     they are left untouched;
  *   - newTopics: Topics of this plan that the vault did not have before.
  * With { dryRun: true } the result is the same and nothing changes.
  */
 export async function applyRefilingPlan(vault, topic, plan, { dryRun = false } = {}) {
-  const vaultAbs = abs(vault);
+  const vaultAbs = absPath(vault);
   const refuse = (problems) => ({ ok: false, error: 'plan-refused', dryRun, topic, problems });
   const topicFault = topicProblem(topic);
   if (topicFault) return refuse([{ topic, problem: topicFault }]);
@@ -154,33 +162,40 @@ export async function applyRefilingPlan(vault, topic, plan, { dryRun = false } =
 
   // 1. Check the whole plan against the vault before touching anything.
   const notes = new Map();
-  for (const n of await listNotes(vaultAbs)) notes.set(n.rel, { ...n, text: await readFile(n.path, 'utf8') });
+  for (const n of await listNotes(vaultAbs)) notes.set(noteKey(n.rel), { ...n, text: await readFile(n.path, 'utf8') });
 
   const steps = [];
-  const problems = await planProblems(plan, isNotePath, ({ file, topics }) => {
-    const n = notes.get(file);
+  const problems = await planProblems(plan, isNoteName, ({ file, topics }) => {
+    const n = notes.get(noteKey(file));
     if (!n) return 'not-found';
     const current = readTags(n.text);
     const next = refileTags(current, topic, topics);
     const same = next.length === current.length && next.every((t, i) => t === current[i]);
     if (!same && !current.some((tag) => isUnderTopic(tag, topic))) return 'not-in-topic';
-    steps.push({ n, file, topics, current, next, same });
+    steps.push({ n, topics, current, next, same });
     return null;
   });
   if (problems.length) return refuse(problems);
 
-  const known = new Set((await taxonomyReport(vaultAbs)).topics.map((t) => t.topic));
+  const tracker = await newTopicsTracker(vaultAbs);
 
   // 2. Carry it out.
-  const result = { ok: true, dryRun, topic, refiled: [], unchanged: [], kept: [], newTopics: [] };
-  const usedTopics = new Set();
-  for (const { n, file, topics, current, next, same } of steps) {
+  const result = {
+    ok: true, dryRun, topic, refiled: [], unchanged: [], kept: [], notEdited: [], newTopics: [],
+  };
+  for (const { n, topics, current, next, same } of steps) {
+    const file = n.rel;
     if (same) {
       result.unchanged.push({ file, topics });
       continue;
     }
+    const tagsFault = tagsProblem(n.text);
+    if (tagsFault) {
+      result.notEdited.push({ file, problem: tagsFault });
+      continue;
+    }
     if (!dryRun) await writeFile(n.path, editTags(n.text, () => next), 'utf8');
-    for (const t of topics) usedTopics.add(t);
+    tracker.use(topics);
     result.refiled.push({
       file,
       title: titleOf(n.text, n.name),
@@ -188,16 +203,16 @@ export async function applyRefilingPlan(vault, topic, plan, { dryRun = false } =
       after: next.filter(isTopicTag),
     });
   }
-  const planned = new Set(steps.map((s) => s.file));
-  for (const [file, n] of notes) {
+  const planned = new Set(steps.map((s) => s.n));
+  for (const n of notes.values()) {
     const under = readTags(n.text).filter((tag) => isUnderTopic(tag, topic));
-    if (under.length && !planned.has(file)) result.kept.push({ file, title: titleOf(n.text, n.name), topics: under });
+    if (under.length && !planned.has(n)) result.kept.push({ file: n.rel, title: titleOf(n.text, n.name), topics: under });
   }
-  result.newTopics = [...usedTopics].filter((t) => !known.has(t)).sort();
+  result.newTopics = tracker.newTopics();
   return result;
 }
 
-const sameSuggestion =(a, b) => a.kind === b.kind
+const sameSuggestion = (a, b) => a.kind === b.kind
   && a.topics.length === b.topics.length
   && a.topics.every((t, i) => t.topic === b.topics[i].topic);
 
@@ -225,7 +240,7 @@ async function topicCounts(vault) {
  * notes included in both). A missing store reads as empty.
  */
 export async function readDeclined(vault, { inbox = DEFAULT_INBOX } = {}) {
-  const vaultAbs = abs(vault);
+  const vaultAbs = absPath(vault);
   const stored = await readStore(join(vaultAbs, inbox, DECLINED_FILE));
   const counts = stored.length ? await topicCounts(vaultAbs) : new Map();
   return {
@@ -243,11 +258,13 @@ export async function readDeclined(vault, { inbox = DEFAULT_INBOX } = {}) {
  * next to the import manifest; the entry gets each Topic's note count as of
  * now. Declining the same suggestion again replaces its entry. An unknown kind
  * or a tag that is not a Topic gives { ok: false, error: 'suggestion-refused',
- * problems } and stores nothing.
+ * problems } and stores nothing. With { dryRun: true } the result is the same
+ * and nothing is stored.
  */
 export async function declineSuggestion(vault, suggestion, {
   inbox = DEFAULT_INBOX,
   now = new Date().toISOString().slice(0, 10),
+  dryRun = false,
 } = {}) {
   const { kind, topics } = suggestion || {};
   const problems = [];
@@ -259,9 +276,9 @@ export async function declineSuggestion(vault, suggestion, {
       else if (!isTopicTag(topic)) problems.push({ topic, problem: 'wrong-prefix' });
     }
   }
-  if (problems.length) return { ok: false, error: 'suggestion-refused', problems };
+  if (problems.length) return { ok: false, error: 'suggestion-refused', dryRun, problems };
 
-  const vaultAbs = abs(vault);
+  const vaultAbs = absPath(vault);
   const dir = join(vaultAbs, inbox);
   const path = join(dir, DECLINED_FILE);
   const counts = await topicCounts(vaultAbs);
@@ -271,7 +288,9 @@ export async function declineSuggestion(vault, suggestion, {
     declinedAt: now,
   };
   const declined = [...(await readStore(path)).filter((d) => !sameSuggestion(d, entry)), entry];
-  await mkdir(dir, { recursive: true });
-  await writeFile(path, `${JSON.stringify({ version: 1, declined }, null, 2)}\n`, 'utf8');
-  return { ok: true, file: vaultPath(inbox, DECLINED_FILE), entry };
+  if (!dryRun) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path, `${JSON.stringify({ version: 1, declined }, null, 2)}\n`, 'utf8');
+  }
+  return { ok: true, dryRun, file: vaultPath(inbox, DECLINED_FILE), entry };
 }

@@ -3,22 +3,17 @@
 // out a mapping from folder to treatment that Claude proposed and the maintainer
 // approved. Nothing here decides anything or reads a note's body.
 import { readFile, writeFile, readdir, rmdir, mkdir } from 'node:fs/promises';
-import { join, isAbsolute, resolve } from 'node:path';
-import { topicProblem } from './topics.mjs';
-import { readTags, readProperty, addTags } from './note-frontmatter.mjs';
-import { listNotes, moveNote, vaultPath } from './vault.mjs';
+import { join, resolve } from 'node:path';
+import { isTopicTag, isUnderTopic, topicProblem } from './topics.mjs';
+import { readTags, editTags, tagsProblem } from './note-frontmatter.mjs';
+import {
+  DEFAULT_INBOX, DEFAULT_FILED, absPath, byText, isNoteName, noteKey, titleOf, listNotes, moveNote, vaultPath,
+} from './vault.mjs';
 import { SKIP_DIRS } from './dedup.mjs';
-import { DEFAULT_INBOX, DEFAULT_FILED } from './filing.mjs';
 
 const SAMPLE_TITLES = 3;
 /** Remembers the folders a migration removed; it sits next to the import manifest. */
 export const MIGRATION_STATE = '.migration-state.json';
-
-const abs = (p) => (isAbsolute(p) ? p : resolve(p));
-const titleOf = (text, name) => readProperty(text, 'title') || name.replace(/\.md$/i, '');
-const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-const isNoteName = (name) => name.toLowerCase().endsWith('.md');
-const nameKey = (name) => name.toLowerCase();
 
 /**
  * Every folder below `root`, parents before children, sorted by path:
@@ -61,7 +56,7 @@ export async function folderReport(vault, {
   filed = DEFAULT_FILED,
   samples = SAMPLE_TITLES,
 } = {}) {
-  const vaultAbs = abs(vault);
+  const vaultAbs = absPath(vault);
   const { folders, flat } = await scanFolders(join(vaultAbs, filed), resolve(vaultAbs, inbox));
   const out = [];
   for (const f of folders) {
@@ -77,13 +72,17 @@ export async function folderReport(vault, {
   return { filed, flatNotes: flat.length, folders: out };
 }
 
+/** The folders earlier runs removed. Only a missing state file reads as none. */
 async function readState(path) {
+  let raw;
   try {
-    const state = JSON.parse(await readFile(path, 'utf8'));
-    return Array.isArray(state.removedFolders) ? state.removedFolders : [];
-  } catch {
-    return [];
+    raw = await readFile(path, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw e;
   }
+  const state = JSON.parse(raw);
+  return Array.isArray(state.removedFolders) ? state.removedFolders : [];
 }
 
 /** Check the mapping against the folders that exist; returns { problems, treatments }. */
@@ -122,19 +121,24 @@ function checkMapping(mapping, folders, removedBefore) {
  * Apply a migration mapping:
  *   { folders: [ { folder, topic: 'topic/x' } | { folder, fileIndividually: true } ] }
  * where `folder` is a path from the folder report. With `topic` every note in
- * the folder inherits that Topic and moves to the flat folder for filed notes;
- * with `fileIndividually` the notes move to the Inbox without a Topic, for the
- * ordinary Filing. No note is re-read beyond its frontmatter. Folders left
+ * the folder inherits that Topic, unless it already carries it or one of its
+ * Subtopics, and moves to the flat folder for filed notes. With
+ * `fileIndividually` the notes move to the Inbox without a Topic, for the
+ * ordinary Filing: Topic tags they carry are removed. No note is re-read beyond
+ * its frontmatter. Folders left
  * empty are removed; a folder that still holds anything stays.
  *
  * The whole mapping is checked first. When it omits a folder of the report,
  * names a folder that does not exist, or has a malformed Topic, the result is
  * { ok: false, error: 'mapping-refused', problems } and nothing changes.
- * Otherwise { ok: true, inherited, toInbox, collisions, removedFolders,
- * alreadyRemoved, keptFolders }:
+ * Otherwise { ok: true, inherited, toInbox, collisions, notEdited,
+ * removedFolders, alreadyRemoved, keptFolders }:
  *   - collisions: notes left in place because their name is taken in the flat
- *     folder or the Inbox (also by an earlier note of this run), or because the
- *     move failed;
+ *     folder or the Inbox (also by an earlier note of this run; case is
+ *     ignored), or because the move failed. `existing` is the note that holds
+ *     the name;
+ *   - notEdited: notes left in place, untouched, because their tags would have
+ *     to change and cannot be edited safely (see tagsProblem);
  *   - alreadyRemoved: mapped folders that an earlier run of the migration
  *     removed. They are remembered in MIGRATION_STATE in the Inbox, which is
  *     what lets an interrupted run be repeated with the same mapping;
@@ -146,7 +150,7 @@ export async function applyMigration(vault, mapping, {
   filed = DEFAULT_FILED,
   dryRun = false,
 } = {}) {
-  const vaultAbs = abs(vault);
+  const vaultAbs = absPath(vault);
   const filedAbs = join(vaultAbs, filed);
   const inboxAbs = resolve(vaultAbs, inbox);
   const refuse = (problems) => ({ ok: false, error: 'mapping-refused', dryRun, problems });
@@ -165,11 +169,12 @@ export async function applyMigration(vault, mapping, {
 
   // 2. Move the notes. A name is taken once, wherever in the two folders it is.
   const result = {
-    ok: true, dryRun, inherited: [], toInbox: [], collisions: [],
+    ok: true, dryRun, inherited: [], toInbox: [], collisions: [], notEdited: [],
     removedFolders: [], alreadyRemoved: [], keptFolders: [],
   };
-  const inboxNotes = await listNotes(inboxAbs, { recursive: false });
-  const taken = new Set([...flat, ...inboxNotes.map((n) => n.name)].map(nameKey));
+  const taken = new Map(); // name key -> the note that holds the name
+  for (const name of flat) taken.set(noteKey(name), vaultPath(filed, name));
+  for (const n of await listNotes(inboxAbs, { recursive: false })) taken.set(noteKey(n.name), vaultPath(inbox, n.name));
   const left = new Map(); // folder -> notes that stayed
   for (const f of folders) {
     const { topic } = treatments.get(f.folder);
@@ -183,15 +188,23 @@ export async function applyMigration(vault, mapping, {
         left.get(f.folder).push(file);
         result.collisions.push({ file, folder: f.folder, from: fromRel, ...extra });
       };
-      if (taken.has(nameKey(file))) {
-        stays({ problem: 'name-taken', existing: toRel });
+      if (taken.has(noteKey(file))) {
+        stays({ problem: 'name-taken', existing: taken.get(noteKey(file)) });
         continue;
       }
       const text = await readFile(from, 'utf8');
-      const added = topic && !readTags(text).includes(topic) ? [topic] : [];
+      const tags = readTags(text);
+      const added = topic && !tags.some((tag) => isUnderTopic(tag, topic)) ? [topic] : [];
+      const removed = topic ? [] : tags.filter(isTopicTag);
+      const tagsFault = added.length || removed.length ? tagsProblem(text) : null;
+      if (tagsFault) {
+        left.get(f.folder).push(file);
+        result.notEdited.push({ file, folder: f.folder, from: fromRel, problem: tagsFault });
+        continue;
+      }
       if (!dryRun) {
         try {
-          const next = addTags(text, added);
+          const next = editTags(text, (current) => [...current.filter((tag) => !removed.includes(tag)), ...added]);
           if (next !== text) await writeFile(from, next, 'utf8');
           const moved = await moveNote(from, join(vaultAbs, targetDir, file));
           if (!moved.moved) {
@@ -203,10 +216,10 @@ export async function applyMigration(vault, mapping, {
           continue;
         }
       }
-      taken.add(nameKey(file));
+      taken.set(noteKey(file), toRel);
       const entry = { file, title: titleOf(text, file), folder: f.folder };
       if (topic) result.inherited.push({ ...entry, topic, added, from: fromRel, to: toRel });
-      else result.toInbox.push({ ...entry, from: fromRel, to: toRel });
+      else result.toInbox.push({ ...entry, removed, from: fromRel, to: toRel });
     }
   }
 

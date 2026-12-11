@@ -9,6 +9,7 @@ import { sanitizeFilename, uniqueFilename } from './note.mjs';
  *   candidate: { slot, title, fingerprint, bm, norm, ... } (passed through).
  *   opts.distance     — SimHash near threshold (default 6).
  *   opts.existingNames — Set of note filenames taken anywhere in the vault; mutated as names are assigned.
+ *                        A name counts as taken whatever its case (Foo.md takes foo.md).
  *   opts.dedup        — false disables classification (everything accepted).
  *
  * Mutates contentIndex (grows it with each accepted note) and existingNames.
@@ -19,6 +20,7 @@ import { sanitizeFilename, uniqueFilename } from './note.mjs';
 export function reconcile(candidates, contentIndex, { distance = 6, existingNames, dedup = true } = {}) {
   const ordered = [...candidates].sort((a, b) => a.slot - b.slot);
   const decisions = [];
+  const takenKeys = new Set([...existingNames].map((n) => n.toLowerCase()));
   for (const candidate of ordered) {
     let verdict = { verdict: 'unique' };
     if (dedup && candidate.fingerprint) {
@@ -30,8 +32,9 @@ export function reconcile(candidates, contentIndex, { distance = 6, existingName
     }
     // Accepted (unique or flag): assign a collision-free name, grow the index.
     const base = sanitizeFilename(candidate.title);
-    const filename = uniqueFilename(base, '.md', (n) => existingNames.has(n));
+    const filename = uniqueFilename(base, '.md', (n) => takenKeys.has(n.toLowerCase()));
     existingNames.add(filename);
+    takenKeys.add(filename.toLowerCase());
     if (dedup && candidate.fingerprint) {
       contentIndex.add({
         file: filename,

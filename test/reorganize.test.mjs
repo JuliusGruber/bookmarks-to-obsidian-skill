@@ -206,8 +206,32 @@ describe('rewriteTopic', () => {
       from: 'topic/looping',
       to: 'topic/agent-loops',
       changed: [{ file: 'Articles/A.md', title: 'Alpha', before: ['topic/looping'], after: ['topic/agent-loops'] }],
+      notEdited: [],
     });
     expect(await snapshot()).toEqual(before);
+  });
+
+  it('leaves a note whose tags it cannot edit safely untouched and reports it', async () => {
+    const odd = '---\ntitle: Odd\ntags: [topic/looping, # old name\n  mine]\n---\nBody\n';
+    await put('Articles/Odd.md', odd);
+    await put('Articles/A.md', note('Alpha', ['topic/looping']));
+
+    const result = await rewriteTopic(vault, { from: 'topic/looping', to: 'topic/agent-loops' });
+
+    expect(result.ok).toBe(true);
+    expect(result.notEdited).toEqual([{ file: 'Articles/Odd.md', problem: 'tags-not-editable' }]);
+    expect(result.changed.map((c) => c.file)).toEqual(['Articles/A.md']);
+    expect(await read('Articles/Odd.md')).toBe(odd);
+  });
+
+  it('rewrites a note with a BOM and one with a comment in its tags list, losing neither', async () => {
+    await put('Articles/Bom.md', '\uFEFF---\ntags:\n  - topic/looping\n---\nBody\n');
+    await put('Articles/C.md', '---\ntags:\n  - clippings\n  # why\n  - topic/looping\n  - z\n---\nBody\n');
+
+    await rewriteTopic(vault, { from: 'topic/looping', to: 'topic/agent-loops' });
+
+    expect(await read('Articles/Bom.md')).toBe('\uFEFF---\ntags:\n  - topic/agent-loops\n---\nBody\n');
+    expect(await read('Articles/C.md')).toBe('---\ntags:\n  - clippings\n  # why\n  - topic/agent-loops\n  - z\n---\nBody\n');
   });
 });
 
@@ -232,7 +256,7 @@ describe('declined suggestions', () => {
       topics: [{ topic: 'topic/looping', count: 1 }, { topic: 'topic/agent-loops', count: 2 }],
       declinedAt: '2026-12-11',
     };
-    expect(result).toEqual({ ok: true, file: 'Clippings/.declined-suggestions.json', entry });
+    expect(result).toEqual({ ok: true, dryRun: false, file: 'Clippings/.declined-suggestions.json', entry });
     // The store sits next to the import manifest, in the Inbox.
     expect(JSON.parse(await read('Clippings/.declined-suggestions.json')).declined).toEqual([entry]);
 
@@ -260,6 +284,18 @@ describe('declined suggestions', () => {
       ['nest', '2026-12-02', 1],
       ['rename', '2026-12-11', 2],
     ]);
+  });
+
+  it('stores nothing in a dry-run and reports the entry it would store', async () => {
+    await put('Articles/A.md', note('Alpha', ['topic/looping']));
+    const before = await snapshot();
+    const suggestion = { kind: 'merge', topics: ['topic/looping', 'topic/agent-loops'] };
+
+    const dry = await declineSuggestion(vault, suggestion, { now: '2026-12-11', dryRun: true });
+
+    expect(await snapshot()).toEqual(before);
+    const real = await declineSuggestion(vault, suggestion, { now: '2026-12-11' });
+    expect(dry).toEqual({ ...real, dryRun: true });
   });
 
   it('uses the configured Inbox', async () => {

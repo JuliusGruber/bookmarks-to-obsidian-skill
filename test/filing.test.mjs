@@ -366,6 +366,87 @@ describe('applyFilingPlan', () => {
     expect(result.newTopics).toEqual(['topic/agents/loops', 'topic/evals']);
   });
 
+  it('refuses a plan that lists one note twice in different case', async () => {
+    await put('Clippings/Note.md', note({ title: 'N' }));
+    const before = await snapshot();
+
+    const result = await applyFilingPlan(vault, {
+      notes: [
+        { file: 'Note.md', topics: ['topic/a'] },
+        { file: 'note.md', topics: ['topic/b'] },
+      ],
+    }, opts);
+
+    expect(result.ok).toBe(false);
+    expect(result.problems).toEqual([{ file: 'note.md', problem: 'listed-twice' }]);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it('finds a note whose name the plan writes in another case, and keeps the name', async () => {
+    await put('Clippings/Note.md', note({ title: 'N' }));
+
+    const result = await applyFilingPlan(vault, { notes: [{ file: 'note.md', topics: ['topic/a'] }] }, opts);
+
+    expect(result.filed).toMatchObject([{ file: 'Note.md', from: 'Clippings/Note.md', to: 'Articles/Note.md' }]);
+    expect(await readdir(join(vault, 'Articles'))).toEqual(['Note.md']);
+    expect(await readdir(join(vault, 'Clippings'))).toEqual([]);
+  });
+
+  it('reports a collision with a filed note whose name differs only in case', async () => {
+    const incoming = note({ title: 'B' });
+    await put('Clippings/B.md', incoming);
+    await put('Articles/b.md', 'other\n');
+
+    const result = await applyFilingPlan(vault, { notes: [{ file: 'B.md', topics: ['topic/b'] }] }, opts);
+
+    expect(result.collisions).toEqual([{ file: 'B.md', problem: 'name-taken', existing: 'Articles/b.md' }]);
+    expect(await read('Clippings/B.md')).toBe(incoming);
+    expect(await read('Articles/b.md')).toBe('other\n');
+  });
+
+  it('files the rest of a repeated plan when a filed note has other Topics by now', async () => {
+    await put('Clippings/A.md', note({ title: 'A' }));
+    await put('Clippings/B.md', note({ title: 'B' }));
+    const plan = { notes: [{ file: 'A.md', topics: ['topic/a'] }, { file: 'B.md', topics: ['topic/b'] }] };
+    await applyFilingPlan(vault, { notes: [plan.notes[0]] }, opts);
+    // What a tag rewrite does to the filed note between the two runs.
+    const rewritten = (await read('Articles/A.md')).replace('topic/a', 'topic/z');
+    await put('Articles/A.md', rewritten);
+
+    const result = await applyFilingPlan(vault, plan, opts);
+
+    expect(result.ok).toBe(true);
+    expect(result.alreadyFiled).toEqual([{ file: 'A.md', topics: ['topic/a'], path: 'Articles/A.md' }]);
+    expect(result.filed.map((f) => f.file)).toEqual(['B.md']);
+    expect(await read('Articles/A.md')).toBe(rewritten);
+    expect(result.newTopics).toEqual(['topic/b']);
+  });
+
+  it('leaves a note whose tags it cannot edit safely in the Inbox, untouched, and reports it', async () => {
+    const odd = '---\ntitle: Odd\ntags:\n  - clippings\n    - nested\n---\nBody\n';
+    await put('Clippings/Odd.md', odd);
+    await put('Clippings/Fine.md', note({ title: 'Fine' }));
+    const plan = { notes: [{ file: 'Odd.md', topics: ['topic/a'] }, { file: 'Fine.md', topics: ['topic/a'] }] };
+
+    const dry = await applyFilingPlan(vault, plan, { ...opts, dryRun: true });
+    const result = await applyFilingPlan(vault, plan, opts);
+
+    expect(result.ok).toBe(true);
+    expect(result.notEdited).toEqual([{ file: 'Odd.md', problem: 'tags-not-editable' }]);
+    expect(result.filed.map((f) => f.file)).toEqual(['Fine.md']);
+    expect(await read('Clippings/Odd.md')).toBe(odd);
+    expect(existsSync(join(vault, 'Articles/Odd.md'))).toBe(false);
+    expect({ ...dry, dryRun: false }).toEqual(result);
+  });
+
+  it('files a note that starts with a BOM without adding a second frontmatter', async () => {
+    await put('Clippings/Bom.md', '\uFEFF---\ntitle: Bom\ntags:\n  - clippings\n---\nBody\n');
+
+    await applyFilingPlan(vault, { notes: [{ file: 'Bom.md', topics: ['topic/a'] }] }, opts);
+
+    expect(await read('Articles/Bom.md')).toBe('\uFEFF---\ntitle: Bom\ntags:\n  - clippings\n  - topic/a\n---\nBody\n');
+  });
+
   it('still recognizes a filed note as already imported', async () => {
     await put('Clippings/A.md', note({ title: 'A', source: 'https://example.com/a?utm_source=x' }));
 

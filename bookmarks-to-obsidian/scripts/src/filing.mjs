@@ -4,19 +4,15 @@
 // Filing plan that Claude hands them. They decide nothing and call no model.
 // Every operation takes the vault path and works through the file system.
 import { readFile, writeFile } from 'node:fs/promises';
-import { join, isAbsolute, resolve } from 'node:path';
+import { join } from 'node:path';
 import { isTopicTag, isUnderTopic, topicProblem, topicAncestors } from './topics.mjs';
-import { readTags, readProperty, addTags } from './note-frontmatter.mjs';
+import { readTags, addTags, tagsProblem } from './note-frontmatter.mjs';
 import { digestNote, DIGEST_WORDS, DIGEST_MIN_WORDS } from './digest.mjs';
-import { listNotes, moveNote, pathExists, vaultPath } from './vault.mjs';
+import {
+  DEFAULT_INBOX, DEFAULT_FILED, absPath, byText, isNoteName, noteKey, titleOf, listNotes, moveNote, vaultPath,
+} from './vault.mjs';
 
-export const DEFAULT_INBOX = 'Clippings';
-export const DEFAULT_FILED = 'Articles';
 const SAMPLE_TITLES = 3;
-
-const abs = (p) => (isAbsolute(p) ? p : resolve(p));
-const titleOf = (text, name) => readProperty(text, 'title') || name.replace(/\.md$/i, '');
-const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
  * Taxonomy report: every Topic in the vault with its note count and a few
@@ -25,10 +21,10 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
  * parent of a Subtopic is listed with direct 0.
  */
 export async function taxonomyReport(vault, { samples = SAMPLE_TITLES } = {}) {
-  const notes = await listNotes(abs(vault));
-  const topics = new Map(); // topic -> { direct, titles:Set }
+  const notes = await listNotes(absPath(vault));
+  const topics = new Map(); // topic -> { direct, titles: note path -> title }
   const entry = (topic) => {
-    if (!topics.has(topic)) topics.set(topic, { direct: 0, titles: new Set() });
+    if (!topics.has(topic)) topics.set(topic, { direct: 0, titles: new Map() });
     return topics.get(topic);
   };
 
@@ -40,7 +36,7 @@ export async function taxonomyReport(vault, { samples = SAMPLE_TITLES } = {}) {
     for (const topic of own) entry(topic).direct += 1;
     // A note counts once per Topic it belongs to, however it got there.
     const belongs = new Set(own.flatMap((t) => [t, ...topicAncestors(t)]));
-    for (const topic of belongs) entry(topic).titles.add(`${n.rel}\u0000${title}`);
+    for (const topic of belongs) entry(topic).titles.set(n.rel, title);
   }
 
   return {
@@ -51,7 +47,7 @@ export async function taxonomyReport(vault, { samples = SAMPLE_TITLES } = {}) {
         topic,
         count: t.titles.size,
         direct: t.direct,
-        sampleTitles: [...t.titles].map((k) => k.split('\u0000')[1]).sort(byText).slice(0, samples),
+        sampleTitles: [...t.titles.values()].sort(byText).slice(0, samples),
       })),
   };
 }
@@ -65,7 +61,7 @@ export async function inboxDigest(vault, {
   words = DIGEST_WORDS,
   minWords = DIGEST_MIN_WORDS,
 } = {}) {
-  const notes = await listNotes(join(abs(vault), inbox), { recursive: false });
+  const notes = await listNotes(join(absPath(vault), inbox), { recursive: false });
   const out = [];
   for (const n of notes) {
     out.push(digestNote(await readFile(n.path, 'utf8'), { file: n.name, words, minWords }));
@@ -86,7 +82,7 @@ export async function topicDigest(vault, topic, {
   const problem = topicProblem(topic);
   if (problem) return { ok: false, error: 'topic-refused', problems: [{ topic, problem }] };
   const out = [];
-  for (const n of await listNotes(abs(vault))) {
+  for (const n of await listNotes(absPath(vault))) {
     const text = await readFile(n.path, 'utf8');
     if (!readTags(text).some((tag) => isUnderTopic(tag, topic))) continue;
     out.push({ ...digestNote(text, { file: n.name, words, minWords }), file: n.rel });
@@ -94,10 +90,21 @@ export async function topicDigest(vault, topic, {
   return { topic, minWords, notes: out };
 }
 
-const isNoteName =(f) => typeof f === 'string' && /\.md$/i.test(f) && !/[\\/]/.test(f);
+/**
+ * Collects the Topics an operation gives to notes and tells which of them the
+ * vault did not have before. Create it before any note changes.
+ */
+export async function newTopicsTracker(vault) {
+  const known = new Set((await taxonomyReport(vault)).topics.map((t) => t.topic));
+  const used = new Set();
+  return {
+    use: (topics) => topics.forEach((t) => used.add(t)),
+    newTopics: () => [...used].filter((t) => !known.has(t)).sort(byText),
+  };
+}
 
 /** Problems in the Topics one plan entry asks for; [] when they are fine. */
-export function topicListProblems(topics) {
+function topicListProblems(topics) {
   if (!Array.isArray(topics) || topics.length === 0) return [{ problem: 'no-topics' }];
   const problems = [];
   for (const topic of topics) {
@@ -116,7 +123,8 @@ export function topicListProblems(topics) {
 
 /**
  * Check the entries of a plan ({ notes: [{ file, topics }] }) in order: `file`
- * must pass `isFile` and be listed once, and the Topics must be well-formed.
+ * must pass `isFile` and be listed once (case is ignored), and the Topics must
+ * be well-formed.
  * A sound entry is then handed to `check({ file, topics })`, with its Topics
  * deduplicated, which looks at the vault and returns a problem name or nothing.
  * Returns every problem found. Shared by the Filing plan and the re-filing plan
@@ -131,11 +139,11 @@ export async function planProblems(plan, isFile, check) {
       problems.push({ file, problem: 'not-a-note-name' });
       continue;
     }
-    if (seen.has(file)) {
+    if (seen.has(noteKey(file))) {
       problems.push({ file, problem: 'listed-twice' });
       continue;
     }
-    seen.add(file);
+    seen.add(noteKey(file));
 
     const topicProblems = topicListProblems(item.topics);
     if (topicProblems.length) {
@@ -148,20 +156,32 @@ export async function planProblems(plan, isFile, check) {
   return problems;
 }
 
+const isInboxNoteName = (f) => isNoteName(f) && !/[\\/]/.test(f);
+
+/** The notes directly in `dir` by the key their names are compared under. */
+async function notesByKey(dir) {
+  const notes = await listNotes(dir, { recursive: false });
+  return new Map(notes.map((n) => [noteKey(n.name), n.name]));
+}
+
 /**
- * Apply a Filing plan:{ notes: [{ file, topics: [...] }] }, where `file` is
- * the name of a note in the Inbox. Each note gets the Topic tags it does not
- * carry yet and moves to the folder for filed notes. Notes not in the plan are
- * left alone.
+ * Apply a Filing plan: { notes: [{ file, topics: [...] }] }, where `file` is
+ * the name of a note in the Inbox (case is ignored). Each note gets the Topic
+ * tags it does not carry yet and moves to the folder for filed notes. Notes not
+ * in the plan are left alone.
  *
- * The whole plan is checked first. With a malformed Topic or a note that is not
- * in the Inbox the result is { ok: false, error: 'plan-refused', problems } and
- * nothing changes. Otherwise { ok: true, filed, alreadyFiled, collisions,
- * newTopics }:
- *   - alreadyFiled: the note sits in the target folder with these Topics (a
- *     repeated plan), so there is nothing to do;
+ * The whole plan is checked first. With a malformed Topic or a note that is
+ * neither in the Inbox nor in the folder for filed notes the result is
+ * { ok: false, error: 'plan-refused', problems } and nothing changes. Otherwise
+ * { ok: true, filed, alreadyFiled, collisions, notEdited, newTopics }, where
+ * `file` is the note's name as it is on disk:
+ *   - alreadyFiled: the note is no longer in the Inbox and sits in the folder
+ *     for filed notes (a repeated plan). It is left as it is, whatever Topics
+ *     it carries by now;
  *   - collisions: the target folder holds another note of that name; the Inbox
  *     note is left untouched;
+ *   - notEdited: the note's tags cannot be edited safely (see tagsProblem); it
+ *     stays in the Inbox, untouched;
  *   - newTopics: Topics of this plan that the vault did not have before.
  * With { dryRun: true } the result is the same and nothing changes.
  */
@@ -170,67 +190,68 @@ export async function applyFilingPlan(vault, plan, {
   filed = DEFAULT_FILED,
   dryRun = false,
 } = {}) {
-  const vaultAbs = abs(vault);
+  const vaultAbs = absPath(vault);
   const refuse = (problems) => ({ ok: false, error: 'plan-refused', dryRun, problems });
   if (!plan || !Array.isArray(plan.notes)) return refuse([{ problem: 'not-a-plan' }]);
 
   // 1. Check the whole plan against the vault before touching anything.
+  const inInbox = await notesByKey(join(vaultAbs, inbox));
+  const inFiled = await notesByKey(join(vaultAbs, filed));
   const steps = [];
-  const problems = await planProblems(plan, isNoteName, async ({ file, topics }) => {
-    const from = join(vaultAbs, inbox, file);
-    const to = join(vaultAbs, filed, file);
-    const step = { file, topics, from, to };
-
-    if (await pathExists(from)) {
-      step.text = await readFile(from, 'utf8');
-      step.action = (await pathExists(to)) ? 'collision' : 'file';
-    } else if (await pathExists(to)) {
-      const have = new Set(readTags(await readFile(to, 'utf8')));
-      if (topics.every((t) => have.has(t))) step.action = 'already-filed';
-    }
-    if (!step.action) return 'not-in-inbox';
-    steps.push(step);
+  const problems = await planProblems(plan, isInboxNoteName, ({ file, topics }) => {
+    const name = inInbox.get(noteKey(file));
+    const filedName = inFiled.get(noteKey(file));
+    if (!name && !filedName) return 'not-in-inbox';
+    steps.push({ name, filedName, topics });
     return null;
   });
   if (problems.length) return refuse(problems);
 
-  const known = new Set((await taxonomyReport(vaultAbs)).topics.map((t) => t.topic));
+  const tracker = await newTopicsTracker(vaultAbs);
 
   // 2. Carry it out.
-  const result = { ok: true, dryRun, filed: [], alreadyFiled: [], collisions: [], newTopics: [] };
-  const usedTopics = new Set();
-  for (const step of steps) {
-    const { file, topics } = step;
+  const result = {
+    ok: true, dryRun, filed: [], alreadyFiled: [], collisions: [], notEdited: [], newTopics: [],
+  };
+  for (const { name, filedName, topics } of steps) {
+    if (!name) {
+      result.alreadyFiled.push({ file: filedName, topics, path: vaultPath(filed, filedName) });
+      continue;
+    }
+    const file = name;
+    if (filedName) {
+      result.collisions.push({ file, problem: 'name-taken', existing: vaultPath(filed, filedName) });
+      continue;
+    }
+    const from = join(vaultAbs, inbox, file);
     const toRel = vaultPath(filed, file);
-    if (step.action === 'already-filed') {
-      result.alreadyFiled.push({ file, topics, path: toRel });
-      continue;
-    }
-    if (step.action === 'collision') {
-      result.collisions.push({ file, problem: 'name-taken', existing: toRel });
-      continue;
-    }
-    const have = new Set(readTags(step.text));
+    const text = await readFile(from, 'utf8');
+    const have = new Set(readTags(text));
     const added = topics.filter((t) => !have.has(t));
+    const problem = added.length ? tagsProblem(text) : null;
+    if (problem) {
+      result.notEdited.push({ file, problem });
+      continue;
+    }
     if (!dryRun) {
-      const next = addTags(step.text, added);
-      if (next !== step.text) await writeFile(step.from, next, 'utf8');
-      const moved = await moveNote(step.from, step.to);
+      const next = addTags(text, added);
+      if (next !== text) await writeFile(from, next, 'utf8');
+      const moved = await moveNote(from, join(vaultAbs, filed, file));
       if (!moved.moved) {
         result.collisions.push({ file, problem: moved.reason, existing: toRel });
         continue;
       }
     }
-    for (const t of topics) usedTopics.add(t);
+    tracker.use(topics);
     result.filed.push({
       file,
-      title: titleOf(step.text, file),
+      title: titleOf(text, file),
       topics,
       added,
       from: vaultPath(inbox, file),
       to: toRel,
     });
   }
-  result.newTopics = [...usedTopics].filter((t) => !known.has(t)).sort(byText);
+  result.newTopics = tracker.newTopics();
   return result;
 }

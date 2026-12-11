@@ -80,5 +80,7 @@ describe('organize.mjs migration commands', () => {
     });
     expect(existsSync(join(vault, 'Articles/MCP/A.md'))).toBe(true);
     expect(run(['migrate', '--vault', vault]).json.error).toBe('missing-mapping');
+    expect(run(['migrate', '--vault', vault, '--mapping', '-'], '{not json').json.error).toBe('invalid-mapping');
+    expect(run(['migrate', '--vault', vault, '--mapping', join(vault, 'nope.json')]).json.error).toBe('mapping-unreadable');
   });
 });

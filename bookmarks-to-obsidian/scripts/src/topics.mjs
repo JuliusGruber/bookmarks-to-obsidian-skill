@@ -3,7 +3,7 @@
 // lowercase kebab-case and the depth below the prefix is at most two.
 
 export const TOPIC_PREFIX = 'topic/';
-export const MAX_TOPIC_DEPTH = 2;
+const MAX_TOPIC_DEPTH = 2;
 
 const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 

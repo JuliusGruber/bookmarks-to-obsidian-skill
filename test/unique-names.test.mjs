@@ -42,6 +42,12 @@ describe('note names are unique across the whole vault', () => {
     expect(await importedName('Something Else')).toBe('Something Else.md');
   });
 
+  it('ignores case when it looks for a taken name', async () => {
+    await addNote('Articles', 'Foo.md');
+    await addNote('Clippings', 'foo (2).md');
+    expect(await importedName('foo')).toBe('foo (3).md');
+  });
+
   it('skips past names taken in different folders', async () => {
     await addNote('Clippings', 'Loop Engineering.md');
     await addNote('Articles', 'Loop Engineering (2).md');

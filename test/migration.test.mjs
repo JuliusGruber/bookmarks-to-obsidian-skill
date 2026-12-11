@@ -106,6 +106,7 @@ describe('applyMigration', () => {
       ],
       toInbox: [],
       collisions: [],
+      notEdited: [],
       removedFolders: ['RalpLoop'],
       alreadyRemoved: [],
       keptFolders: [],
@@ -131,7 +132,7 @@ describe('applyMigration', () => {
     const result = await applyMigration(vault, { folders: [individually('GoodStuff')] });
 
     expect(result.toInbox).toEqual([
-      { file: 'Good.md', title: 'Good', folder: 'GoodStuff', from: 'Articles/GoodStuff/Good.md', to: 'Clippings/Good.md' },
+      { file: 'Good.md', title: 'Good', folder: 'GoodStuff', removed: [], from: 'Articles/GoodStuff/Good.md', to: 'Clippings/Good.md' },
     ]);
     expect(result.removedFolders).toEqual(['GoodStuff']);
     expect(await read('Clippings/Good.md')).toBe(good);
@@ -190,7 +191,8 @@ describe('applyMigration', () => {
     expect(result.inherited.map((n) => n.from)).toEqual(['Articles/Evals/Same.md', 'Articles/MCP/Other.md']);
     expect(result.collisions).toEqual([
       { file: 'Same.md', folder: 'MCP', from: 'Articles/MCP/Same.md', problem: 'name-taken', existing: 'Articles/Same.md' },
-      { file: 'Same.md', folder: 'News', from: 'Articles/News/Same.md', problem: 'name-taken', existing: 'Clippings/Same.md' },
+      // The name is taken by the note this run moved to the flat folder.
+      { file: 'Same.md', folder: 'News', from: 'Articles/News/Same.md', problem: 'name-taken', existing: 'Articles/Same.md' },
     ]);
     expect(await read('Articles/Same.md')).toBe(first.replace('  - "bookmark-import"\n', '  - "bookmark-import"\n  - "topic/evals"\n'));
     expect(await read('Articles/MCP/Same.md')).toBe(second);
@@ -219,6 +221,67 @@ describe('applyMigration', () => {
     expect(await read('Articles/Flat.md')).toBe(flat);
     expect(await read('Clippings/Waiting.md')).toBe(waiting);
     expect(result.removedFolders).toEqual([]);
+  });
+
+  it('does not give an inherit note the mapped Topic when it carries a Subtopic of it', async () => {
+    const sub = note({ title: 'S', tags: ['topic/mcp/apps'] });
+    await put('Articles/MCP/S.md', sub);
+
+    const result = await applyMigration(vault, { folders: [inherit('MCP', 'topic/mcp')] });
+
+    expect(result.inherited.map((n) => [n.file, n.added])).toEqual([['S.md', []]]);
+    expect(await read('Articles/S.md')).toBe(sub);
+  });
+
+  it('strips the Topic tags of a file-individually note, so it arrives in the Inbox without a Topic', async () => {
+    const old = note({ title: 'Old', tags: ['mine', 'topic/old', 'topic/mcp/apps'] });
+    await put('Articles/Good/Old.md', old);
+
+    const dry = await applyMigration(vault, { folders: [individually('Good')] }, { dryRun: true });
+    const result = await applyMigration(vault, { folders: [individually('Good')] });
+
+    expect(result.toInbox).toEqual([{
+      file: 'Old.md', title: 'Old', folder: 'Good', removed: ['topic/old', 'topic/mcp/apps'],
+      from: 'Articles/Good/Old.md', to: 'Clippings/Old.md',
+    }]);
+    expect(await read('Clippings/Old.md')).toBe(old.replace('  - "topic/old"\n  - "topic/mcp/apps"\n', ''));
+    expect({ ...dry, dryRun: false }).toEqual(result);
+  });
+
+  it('names the note that holds the name when it sits in the other folder or differs in case', async () => {
+    await put('Clippings/a.md', note({ title: 'a' }));
+    await put('Articles/MCP/A.md', note({ title: 'A' }));
+
+    const result = await applyMigration(vault, { folders: [inherit('MCP', 'topic/mcp')] });
+
+    expect(result.collisions).toEqual([
+      { file: 'A.md', folder: 'MCP', from: 'Articles/MCP/A.md', problem: 'name-taken', existing: 'Clippings/a.md' },
+    ]);
+  });
+
+  it('leaves a note whose tags it cannot edit safely in its folder, untouched, and reports it', async () => {
+    const odd = '---\ntitle: Odd\ntags: [clippings,\n  mine] # old\n---\nBody\n';
+    await put('Articles/MCP/Odd.md', odd);
+    await put('Articles/MCP/A.md', note({ title: 'A' }));
+    await put('Articles/News/Odd2.md', odd);
+
+    const result = await applyMigration(vault, { folders: [inherit('MCP', 'topic/mcp'), individually('News')] });
+
+    expect(result.notEdited).toEqual([
+      { file: 'Odd.md', folder: 'MCP', from: 'Articles/MCP/Odd.md', problem: 'tags-not-editable' },
+    ]);
+    expect(await read('Articles/MCP/Odd.md')).toBe(odd);
+    expect(result.keptFolders).toEqual([{ folder: 'MCP', remaining: ['Odd.md'] }]);
+    // Without a Topic tag to strip, the same note moves to the Inbox as it is.
+    expect(await read('Clippings/Odd2.md')).toBe(odd);
+  });
+
+  it('fails on a corrupt state file instead of reading it as empty', async () => {
+    await put('Articles/MCP/A.md', note({ title: 'A' }));
+    await put(`Clippings/${MIGRATION_STATE}`, '{not json');
+
+    await expect(applyMigration(vault, { folders: [inherit('MCP', 'topic/mcp')] })).rejects.toThrow();
+    expect(exists('Articles/MCP/A.md')).toBe(true);
   });
 
   it('removes emptied folders and keeps a folder that still holds a file', async () => {
@@ -300,7 +363,7 @@ describe('applyMigration', () => {
     const again = await applyMigration(vault, mapping);
 
     expect(again).toEqual({
-      ok: true, dryRun: false, inherited: [], toInbox: [], collisions: [],
+      ok: true, dryRun: false, inherited: [], toInbox: [], collisions: [], notEdited: [],
       removedFolders: [], alreadyRemoved: ['MCP', 'News'], keptFolders: [],
     });
     expect(await snapshot()).toEqual(after);

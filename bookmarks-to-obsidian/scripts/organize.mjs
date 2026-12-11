@@ -11,15 +11,8 @@
 // See --help for the commands and flags.
 
 import { readFile, stat } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
-import {
-  taxonomyReport,
-  inboxDigest,
-  topicDigest,
-  applyFilingPlan,
-  DEFAULT_INBOX,
-  DEFAULT_FILED,
-} from './src/filing.mjs';
+import { taxonomyReport, inboxDigest, topicDigest, applyFilingPlan } from './src/filing.mjs';
+import { DEFAULT_INBOX, DEFAULT_FILED, absPath } from './src/vault.mjs';
 import { DIGEST_MIN_WORDS, DIGEST_WORDS } from './src/digest.mjs';
 import { applyRefilingPlan, rewriteTopic, readDeclined, declineSuggestion, SUGGESTION_KINDS } from './src/reorganize.mjs';
 import { createBase } from './src/base.mjs';
@@ -37,7 +30,7 @@ Commands:
   rewrite                Apply a tag rewrite (merge, rename, nest, lift): replace the
                          Topic --from by --to on every note, Subtopics included.
   declined               List the declined Reorganization suggestions. Read-only.
-  decline                Record a declined suggestion (--kind, --topics).
+  decline                Record a declined Reorganization suggestion (--kind, --topics).
   base                   Create the Base for filed notes at the vault root
                          (<filed>.base) unless it exists. Never overwrites it.
   folders                Folder report for the migration: every folder below the
@@ -59,7 +52,8 @@ Options:
                          Topic (Subtopics included) instead of the Inbox; file replaces
                          it by the plan's Topics on each note, which stays in its folder.
                          The plan's "file" is then the vault-relative path from the digest.
-  --dry-run              file, rewrite, base, migrate: print what would happen, change nothing.
+  --dry-run              file, rewrite, decline, base, migrate: print what would happen,
+                         change nothing.
   --from <topic>         rewrite: the Topic to replace, e.g. topic/looping.
   --to <topic>           rewrite: the Topic that replaces it.
   --kind <kind>          decline: ${SUGGESTION_KINDS.join(' | ')}.
@@ -127,17 +121,18 @@ async function readStdin() {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function readPlan(spec) {
+/** Read the JSON a flag names: a file, or - for stdin. `what` is 'plan' or 'mapping'. */
+async function readJsonInput(spec, what) {
   let raw;
   try {
     raw = spec === '-' ? await readStdin() : await readFile(spec, 'utf8');
   } catch (e) {
-    return fail('plan-unreadable', e.message);
+    return fail(`${what}-unreadable`, e.message);
   }
   try {
-    return JSON.parse(raw.replace(/^﻿/, ''));
+    return JSON.parse(raw.replace(/^\uFEFF/, ''));
   } catch (e) {
-    return fail('invalid-plan', `The plan is not valid JSON: ${e.message}`);
+    return fail(`invalid-${what}`, `The ${what} is not valid JSON: ${e.message}`);
   }
 }
 
@@ -148,7 +143,7 @@ const COMMANDS = {
     : inboxDigest(vault, { inbox: opts.inbox, words: opts.words, minWords: opts.minWords })),
   file: async (vault, opts) => {
     if (!opts.plan) return fail('missing-plan', 'Pass --plan <file> or --plan - for stdin.');
-    const plan = await readPlan(opts.plan);
+    const plan = await readJsonInput(opts.plan, 'plan');
     if (opts.topic) return applyRefilingPlan(vault, opts.topic, plan, { dryRun: opts.dryRun });
     return applyFilingPlan(vault, plan, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun });
   },
@@ -159,13 +154,13 @@ const COMMANDS = {
   declined: (vault, opts) => readDeclined(vault, { inbox: opts.inbox }),
   decline: (vault, opts) => {
     const topics = (opts.topics || '').split(',').map((t) => t.trim()).filter(Boolean);
-    return declineSuggestion(vault, { kind: opts.kind, topics }, { inbox: opts.inbox });
+    return declineSuggestion(vault, { kind: opts.kind, topics }, { inbox: opts.inbox, dryRun: opts.dryRun });
   },
   base: (vault, opts) => createBase(vault, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun }),
   folders: (vault, opts) => folderReport(vault, { inbox: opts.inbox, filed: opts.filed }),
   migrate: async (vault, opts) => {
     if (!opts.mapping) return fail('missing-mapping', 'Pass --mapping <file> or --mapping - for stdin.');
-    const mapping = await readPlan(opts.mapping);
+    const mapping = await readJsonInput(opts.mapping, 'mapping');
     return applyMigration(vault, mapping, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun });
   },
 };
@@ -185,7 +180,7 @@ async function main() {
   if (!command) return fail('unknown-command', `Expected one of: ${Object.keys(COMMANDS).join(', ')}.`);
   if (!opts.vault) return fail('missing-vault', 'Pass --vault <path>.');
 
-  const vault = isAbsolute(opts.vault) ? opts.vault : resolve(opts.vault);
+  const vault = absPath(opts.vault);
   const isDir = await stat(vault).then((s) => s.isDirectory(), () => false);
   if (!isDir) return fail('vault-not-found', `No folder at ${vault}.`);
 

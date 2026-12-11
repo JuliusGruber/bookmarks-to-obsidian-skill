@@ -119,6 +119,7 @@ describe('applyRefilingPlan', () => {
       ],
       unchanged: [],
       kept: [],
+      notEdited: [],
       newTopics: ['topic/agent-loops', 'topic/subagents'],
     });
     expect(await topicsOf('Articles/A.md')).toEqual(['topic/agent-loops']);
@@ -286,6 +287,47 @@ describe('applyRefilingPlan', () => {
       newTopics: [],
     });
     expect(await snapshot()).toEqual(after);
+  });
+
+  it('leaves a note whose tags it cannot edit safely untouched and reports it', async () => {
+    const odd = '---\ntitle: Odd\ntags:\n  - topic/agents\n    - nested\n---\nBody\n';
+    await put('Articles/Odd.md', odd);
+    await put('Articles/A.md', note('Alpha', ['topic/agents']));
+
+    const result = await applyRefilingPlan(vault, 'topic/agents', {
+      notes: [
+        { file: 'Articles/Odd.md', topics: ['topic/subagents'] },
+        { file: 'Articles/A.md', topics: ['topic/subagents'] },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.notEdited).toEqual([{ file: 'Articles/Odd.md', problem: 'tags-not-editable' }]);
+    expect(result.refiled.map((r) => r.file)).toEqual(['Articles/A.md']);
+    expect(result.kept).toEqual([]);
+    expect(await read('Articles/Odd.md')).toBe(odd);
+  });
+
+  it('finds a note whose path the plan writes in another case or with backslashes', async () => {
+    await put('Articles/A.md', note('Alpha', ['topic/agents']));
+    await put('Articles/B.md', note('Beta', ['topic/agents']));
+    const before = await snapshot();
+
+    const twice = await applyRefilingPlan(vault, 'topic/agents', {
+      notes: [
+        { file: 'Articles/A.md', topics: ['topic/subagents'] },
+        { file: 'articles/a.md', topics: ['topic/evals'] },
+      ],
+    });
+    expect(twice.problems).toEqual([{ file: 'articles/a.md', problem: 'listed-twice' }]);
+    expect(await snapshot()).toEqual(before);
+
+    const result = await applyRefilingPlan(vault, 'topic/agents', {
+      notes: [{ file: 'articles\\b.md', topics: ['topic/subagents'] }],
+    });
+    expect(result.refiled.map((r) => r.file)).toEqual(['Articles/B.md']);
+    expect(result.kept.map((k) => k.file)).toEqual(['Articles/A.md']);
+    expect(await topicsOf('Articles/B.md')).toEqual(['topic/subagents']);
   });
 
   it('dry-run reports the same result and changes nothing', async () => {

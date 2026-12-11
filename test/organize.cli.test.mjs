@@ -148,8 +148,14 @@ describe('organize.mjs', () => {
     await put('Articles/A.md', 'Alpha', ['topic/looping']);
     expect(run(['declined', '--vault', vault, '--inbox', 'Inbox']).json.declined).toEqual([]);
 
-    const stored = run(['decline', '--vault', vault, '--inbox', 'Inbox', '--kind', 'merge',
-      '--topics', 'topic/looping, topic/agent-loops']);
+    const declineArgs = ['decline', '--vault', vault, '--inbox', 'Inbox', '--kind', 'merge',
+      '--topics', 'topic/looping, topic/agent-loops'];
+    const dry = run([...declineArgs, '--dry-run']);
+    expect(dry.code).toBe(0);
+    expect(dry.json).toMatchObject({ ok: true, dryRun: true, entry: { kind: 'merge' } });
+    expect(existsSync(join(vault, 'Inbox/.declined-suggestions.json'))).toBe(false);
+
+    const stored = run(declineArgs);
     expect(stored.code).toBe(0);
     expect(existsSync(join(vault, 'Inbox/.declined-suggestions.json'))).toBe(true);
 
