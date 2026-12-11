@@ -1,60 +1,28 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { join } from 'node:path';
 import { topicDigest } from '../bookmarks-to-obsidian/scripts/src/filing.mjs';
 import { applyRefilingPlan } from '../bookmarks-to-obsidian/scripts/src/reorganize.mjs';
 import { readTags } from '../bookmarks-to-obsidian/scripts/src/note-frontmatter.mjs';
-import { buildFrontmatter } from '../bookmarks-to-obsidian/scripts/src/frontmatter.mjs';
+import { useTempVault, note } from './helpers.mjs';
 
+const tmp = useTempVault('b2o-split-');
+const { put, read, snapshot } = tmp;
 let vault;
+beforeEach(() => {
+  vault = tmp.path;
+});
 
-/** A note as the importer writes it, plus Topic tags. */
-function note(title, tags = []) {
-  return buildFrontmatter({
-    title,
-    source: `https://example.com/${encodeURIComponent(title)}`,
-    created: '2026-06-14',
-    tags: ['clippings', 'bookmark-import', ...tags],
-  }) + `\nBody of ${title}.\n`;
-}
-
-async function put(rel, text) {
-  const full = join(vault, rel);
-  await mkdir(join(full, '..'), { recursive: true });
-  await writeFile(full, text, 'utf8');
-}
-
-const read = (rel) => readFile(join(vault, rel), 'utf8');
 const topicsOf = async (rel) => readTags(await read(rel)).filter((t) => t.startsWith('topic/'));
-
-/** Every file in the vault with its content, to prove that nothing changed. */
-async function snapshot(dir = vault, prefix = '') {
-  const out = {};
-  for (const e of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-    const rel = prefix ? `${prefix}/${e.name}` : e.name;
-    if (e.isDirectory()) Object.assign(out, await snapshot(join(dir, e.name), rel));
-    else out[rel] = await readFile(join(dir, e.name), 'utf8');
-  }
-  return out;
-}
-
-beforeEach(async () => {
-  vault = await mkdtemp(join(tmpdir(), 'b2o-split-'));
-});
-afterEach(async () => {
-  await rm(vault, { recursive: true, force: true });
-});
 
 describe('topicDigest', () => {
   it('digests every note that carries the Topic or one of its Subtopics, wherever it sits', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
-    await put('Articles/B.md', note('Beta', ['topic/agents/loops', 'topic/evals']));
-    await put('Clippings/C.md', note('Gamma', ['topic/agents']));
-    await put('Articles/D.md', note('Delta', ['topic/evals']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents/loops', 'topic/evals'] }));
+    await put('Clippings/C.md', note({ title: 'Gamma', tags: ['topic/agents'] }));
+    await put('Articles/D.md', note({ title: 'Delta', tags: ['topic/evals'] }));
     // A Topic that merely starts with the same letters is another Topic.
-    await put('Articles/E.md', note('Epsilon', ['topic/agents-sdk']));
-    await put('Articles/F.md', note('Zeta'));
+    await put('Articles/E.md', note({ title: 'Epsilon', tags: ['topic/agents-sdk'] }));
+    await put('Articles/F.md', note({ title: 'Zeta' }));
 
     const digest = await topicDigest(vault, 'topic/agents', { minWords: 2 });
 
@@ -84,10 +52,10 @@ describe('topicDigest', () => {
 
 describe('applyRefilingPlan', () => {
   it('replaces the split Topic by the new Topics on each note and leaves the other Topics alone', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
-    await put('Articles/B.md', note('Beta', ['topic/evals', 'topic/agents', 'topic/mcp']));
-    await put('Clippings/C.md', note('Gamma', ['topic/agents', 'topic/evals']));
-    await put('Articles/D.md', note('Delta', ['topic/evals']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/evals', 'topic/agents', 'topic/mcp'] }));
+    await put('Clippings/C.md', note({ title: 'Gamma', tags: ['topic/agents', 'topic/evals'] }));
+    await put('Articles/D.md', note({ title: 'Delta', tags: ['topic/evals'] }));
 
     const result = await applyRefilingPlan(vault, 'topic/agents', {
       notes: [
@@ -132,9 +100,9 @@ describe('applyRefilingPlan', () => {
   });
 
   it('splits a Topic into its own Subtopics, and replaces a Subtopic a note carried', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
-    await put('Articles/B.md', note('Beta', ['topic/agents/loops']));
-    await put('Articles/C.md', note('Gamma', ['topic/agents']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents/loops'] }));
+    await put('Articles/C.md', note({ title: 'Gamma', tags: ['topic/agents'] }));
 
     const result = await applyRefilingPlan(vault, 'topic/agents', {
       notes: [
@@ -154,8 +122,8 @@ describe('applyRefilingPlan', () => {
   });
 
   it('never leaves a note with a Topic and its own Subtopic: the parent tag goes', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/mcp', 'topic/agents']));
-    await put('Articles/B.md', note('Beta', ['topic/agents', 'topic/mcp/apps']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/mcp', 'topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents', 'topic/mcp/apps'] }));
 
     await applyRefilingPlan(vault, 'topic/agents', {
       notes: [
@@ -169,9 +137,9 @@ describe('applyRefilingPlan', () => {
   });
 
   it('reports a note of the Topic that is absent from the plan, and it keeps the old Topic', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
-    await put('Articles/B.md', note('Beta', ['topic/agents', 'topic/evals']));
-    await put('Articles/C.md', note('Gamma', ['topic/agents/loops']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents', 'topic/evals'] }));
+    await put('Articles/C.md', note({ title: 'Gamma', tags: ['topic/agents/loops'] }));
 
     const result = await applyRefilingPlan(vault, 'topic/agents', {
       notes: [{ file: 'Articles/A.md', topics: ['topic/subagents'] }],
@@ -186,8 +154,8 @@ describe('applyRefilingPlan', () => {
   });
 
   it('refuses malformed Topics as Filing does, and changes nothing', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
-    await put('Articles/B.md', note('Beta', ['topic/agents']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents'] }));
     const before = await snapshot();
     const good = { file: 'Articles/B.md', topics: ['topic/subagents'] };
 
@@ -206,8 +174,8 @@ describe('applyRefilingPlan', () => {
   });
 
   it('refuses a plan for a note that is missing or does not carry the Topic, and changes nothing', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
-    await put('Articles/D.md', note('Delta', ['topic/evals']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/D.md', note({ title: 'Delta', tags: ['topic/evals'] }));
     const before = await snapshot();
     const plan = (notes) => applyRefilingPlan(vault, 'topic/agents', {
       notes: [{ file: 'Articles/A.md', topics: ['topic/subagents'] }, ...notes],
@@ -262,9 +230,9 @@ describe('applyRefilingPlan', () => {
   });
 
   it('changes nothing when the plan is repeated', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
-    await put('Articles/B.md', note('Beta', ['topic/agents', 'topic/evals']));
-    await put('Articles/C.md', note('Gamma', ['topic/agents']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents', 'topic/evals'] }));
+    await put('Articles/C.md', note({ title: 'Gamma', tags: ['topic/agents'] }));
     const plan = {
       notes: [
         { file: 'Articles/A.md', topics: ['topic/agent-loops', 'topic/subagents'] },
@@ -292,7 +260,7 @@ describe('applyRefilingPlan', () => {
   it('leaves a note whose tags it cannot edit safely untouched and reports it', async () => {
     const odd = '---\ntitle: Odd\ntags:\n  - topic/agents\n    - nested\n---\nBody\n';
     await put('Articles/Odd.md', odd);
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
 
     const result = await applyRefilingPlan(vault, 'topic/agents', {
       notes: [
@@ -309,8 +277,8 @@ describe('applyRefilingPlan', () => {
   });
 
   it('finds a note whose path the plan writes in another case or with backslashes', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
-    await put('Articles/B.md', note('Beta', ['topic/agents']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents'] }));
     const before = await snapshot();
 
     const twice = await applyRefilingPlan(vault, 'topic/agents', {
@@ -331,8 +299,8 @@ describe('applyRefilingPlan', () => {
   });
 
   it('dry-run reports the same result and changes nothing', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agents']));
-    await put('Articles/B.md', note('Beta', ['topic/agents']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents'] }));
     const before = await snapshot();
     const plan = { notes: [{ file: 'Articles/A.md', topics: ['topic/subagents'] }] };
 

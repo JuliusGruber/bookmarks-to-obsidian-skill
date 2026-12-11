@@ -1,57 +1,23 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   taxonomyReport,
   inboxDigest,
   applyFilingPlan,
 } from '../bookmarks-to-obsidian/scripts/src/filing.mjs';
-import { buildFrontmatter } from '../bookmarks-to-obsidian/scripts/src/frontmatter.mjs';
 import { scanVault } from '../bookmarks-to-obsidian/scripts/src/dedup.mjs';
+import { useTempVault, note } from './helpers.mjs';
 
+const tmp = useTempVault('b2o-filing-');
+const { put, read, snapshot } = tmp;
 let vault;
+beforeEach(() => {
+  vault = tmp.path;
+});
 
 const WORDS = (n) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
-
-/** A note as the importer writes it, plus optional extra tags. */
-function note({ title, source = `https://example.com/${encodeURIComponent(title)}`, description = '', tags, body }) {
-  return buildFrontmatter({
-    title,
-    source,
-    description,
-    created: '2026-06-14',
-    ...(tags ? { tags: ['clippings', 'bookmark-import', ...tags] } : {}),
-  }) + `\n${body ?? WORDS(250)}\n`;
-}
-
-async function put(rel, text) {
-  const full = join(vault, rel);
-  await mkdir(join(full, '..'), { recursive: true });
-  await writeFile(full, text, 'utf8');
-  return full;
-}
-
-const read = (rel) => readFile(join(vault, rel), 'utf8');
-
-/** Every file in the vault with its content, to prove that nothing changed. */
-async function snapshot(dir = vault, prefix = '') {
-  const out = {};
-  for (const e of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-    const rel = prefix ? `${prefix}/${e.name}` : e.name;
-    if (e.isDirectory()) Object.assign(out, await snapshot(join(dir, e.name), rel));
-    else out[rel] = await readFile(join(dir, e.name), 'utf8');
-  }
-  return out;
-}
-
-beforeEach(async () => {
-  vault = await mkdtemp(join(tmpdir(), 'b2o-filing-'));
-});
-afterEach(async () => {
-  await rm(vault, { recursive: true, force: true });
-});
 
 describe('taxonomyReport', () => {
   it('lists every Topic with its note count and sample titles', async () => {
@@ -134,7 +100,7 @@ describe('inboxDigest', () => {
 
   it('marks a note whose body is too short to judge', async () => {
     await put('Clippings/Stub.md', note({ title: 'Stub', body: 'Subscribe to continue reading.' }));
-    await put('Clippings/Full.md', note({ title: 'Full' }));
+    await put('Clippings/Full.md', note({ title: 'Full', body: WORDS(250) }));
 
     const { notes } = await inboxDigest(vault, { inbox: 'Clippings' });
     expect(notes.map((n) => [n.file, n.tooShort])).toEqual([['Full.md', false], ['Stub.md', true]]);

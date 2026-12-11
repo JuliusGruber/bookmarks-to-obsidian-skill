@@ -1,51 +1,27 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { writeFile, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildFrontmatter } from '../bookmarks-to-obsidian/scripts/src/frontmatter.mjs';
+import { useTempVault, note, run } from './helpers.mjs';
 
-const CLI = fileURLToPath(new URL('../bookmarks-to-obsidian/scripts/organize.mjs', import.meta.url));
-
+const tmp = useTempVault('b2o-organize-migration-');
+const { put } = tmp;
 let vault;
-
-function run(args, input) {
-  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', input });
-  let json = null;
-  try { json = JSON.parse(r.stdout); } catch { /* not JSON */ }
-  return { code: r.status, json, stdout: r.stdout, stderr: r.stderr };
-}
-
-async function put(rel, title) {
-  const full = join(vault, rel);
-  await mkdir(join(full, '..'), { recursive: true });
-  await writeFile(full, buildFrontmatter({
-    title,
-    source: `https://example.com/${title}`,
-    created: '2026-06-14',
-  }) + '\nSome body text.\n', 'utf8');
-}
-
-beforeEach(async () => {
-  vault = await mkdtemp(join(tmpdir(), 'b2o-organize-migration-'));
-});
-afterEach(async () => {
-  await rm(vault, { recursive: true, force: true });
+beforeEach(() => {
+  vault = tmp.path;
 });
 
 describe('organize.mjs migration commands', () => {
   it('folders prints the folder report for the folder named by --filed', async () => {
-    await put('Read/MCP/A.md', 'Alpha');
+    await put('Read/MCP/A.md', note({ title: 'Alpha' }));
     const { code, json } = run(['folders', '--vault', vault, '--filed', 'Read']);
     expect(code).toBe(0);
     expect(json.folders).toEqual([{ folder: 'MCP', notes: 1, otherFiles: 0, sampleTitles: ['Alpha'] }]);
   });
 
   it('migrate applies a mapping from a file, after a dry-run that changes nothing', async () => {
-    await put('Read/MCP/A.md', 'Alpha');
-    await put('Read/News/B.md', 'Beta');
+    await put('Read/MCP/A.md', note({ title: 'Alpha' }));
+    await put('Read/News/B.md', note({ title: 'Beta' }));
     const mappingPath = join(vault, 'mapping.json');
     await writeFile(mappingPath, JSON.stringify({
       folders: [{ folder: 'MCP', topic: 'topic/mcp' }, { folder: 'News', fileIndividually: true }],
@@ -67,7 +43,7 @@ describe('organize.mjs migration commands', () => {
   });
 
   it('migrate reads the mapping from stdin and exits 2 when it is refused', async () => {
-    await put('Articles/MCP/A.md', 'Alpha');
+    await put('Articles/MCP/A.md', note({ title: 'Alpha' }));
     const mapping = JSON.stringify({ folders: [{ folder: 'MCP', topic: 'topic/Bad' }] });
 
     const { code, json } = run(['migrate', '--vault', vault, '--mapping', '-'], mapping);

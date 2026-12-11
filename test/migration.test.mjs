@@ -1,54 +1,16 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { folderReport, applyMigration, MIGRATION_STATE } from '../bookmarks-to-obsidian/scripts/src/migration.mjs';
-import { buildFrontmatter } from '../bookmarks-to-obsidian/scripts/src/frontmatter.mjs';
 import { scanVault } from '../bookmarks-to-obsidian/scripts/src/dedup.mjs';
 import { applyFilingPlan } from '../bookmarks-to-obsidian/scripts/src/filing.mjs';
+import { useTempVault, note } from './helpers.mjs';
 
+const tmp = useTempVault('b2o-migration-');
+const { put, read, exists, snapshot } = tmp;
 let vault;
-
-/** A note as the importer writes it, plus optional extra tags. */
-function note({ title, source = `https://example.com/${encodeURIComponent(title)}`, tags, body = 'Some body text.' }) {
-  return buildFrontmatter({
-    title,
-    source,
-    description: 'Desc',
-    created: '2026-06-14',
-    ...(tags ? { tags: ['clippings', 'bookmark-import', ...tags] } : {}),
-  }) + `\n${body}\n`;
-}
-
-async function put(rel, text) {
-  const full = join(vault, rel);
-  await mkdir(join(full, '..'), { recursive: true });
-  await writeFile(full, text, 'utf8');
-  return full;
-}
-
-const read = (rel) => readFile(join(vault, rel), 'utf8');
-const exists = (rel) => existsSync(join(vault, rel));
-
-/** Every file and folder in the vault with its content, to prove that nothing changed. */
-async function snapshot(dir = vault, prefix = '') {
-  const out = {};
-  for (const e of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-    const rel = prefix ? `${prefix}/${e.name}` : e.name;
-    if (e.isDirectory()) {
-      out[`${rel}/`] = 'dir';
-      Object.assign(out, await snapshot(join(dir, e.name), rel));
-    } else out[rel] = await readFile(join(dir, e.name), 'utf8');
-  }
-  return out;
-}
-
-beforeEach(async () => {
-  vault = await mkdtemp(join(tmpdir(), 'b2o-migration-'));
-});
-afterEach(async () => {
-  await rm(vault, { recursive: true, force: true });
+beforeEach(() => {
+  vault = tmp.path;
 });
 
 describe('folderReport', () => {
@@ -165,12 +127,12 @@ describe('applyMigration', () => {
   ])('refuses a mapping that %s and changes nothing', async (_n, folders, problems) => {
     await put('Articles/MCP/A.md', note({ title: 'A' }));
     await put('Articles/News/B.md', note({ title: 'B' }));
-    const before = await snapshot();
+    const before = await snapshot({ folders: true });
 
     const result = await applyMigration(vault, { folders });
 
     expect(result).toEqual({ ok: false, error: 'mapping-refused', dryRun: false, problems });
-    expect(await snapshot()).toEqual(before);
+    expect(await snapshot({ folders: true })).toEqual(before);
     expect((await applyMigration(vault, { folders: 'nope' })).problems).toEqual([{ problem: 'not-a-mapping' }]);
   });
 
@@ -359,14 +321,14 @@ describe('applyMigration', () => {
 
     await applyMigration(vault, mapping);
     await applyFilingPlan(vault, { notes: [{ file: 'B.md', topics: ['topic/evals'] }] });
-    const after = await snapshot();
+    const after = await snapshot({ folders: true });
     const again = await applyMigration(vault, mapping);
 
     expect(again).toEqual({
       ok: true, dryRun: false, inherited: [], toInbox: [], collisions: [], notEdited: [],
       removedFolders: [], alreadyRemoved: ['MCP', 'News'], keptFolders: [],
     });
-    expect(await snapshot()).toEqual(after);
+    expect(await snapshot({ folders: true })).toEqual(after);
     expect((await readdir(join(vault, 'Articles'))).sort()).toEqual(['A.md', 'B.md']);
   });
 
@@ -377,12 +339,12 @@ describe('applyMigration', () => {
     await put('Articles/News/B.md', note({ title: 'B' }));
     await put('Articles/Kept/C.md', note({ title: 'C', tags: ['topic/kept'] }));
     await put('Articles/Kept/file.bin', 'x');
-    const before = await snapshot();
+    const before = await snapshot({ folders: true });
     const mapping = { folders: [inherit('MCP', 'topic/mcp'), individually('News'), inherit('Kept', 'topic/kept')] };
 
     const dry = await applyMigration(vault, mapping, { dryRun: true });
 
-    expect(await snapshot()).toEqual(before);
+    expect(await snapshot({ folders: true })).toEqual(before);
     expect(dry.dryRun).toBe(true);
     expect(dry.inherited.map((n) => [n.from, n.to, n.added])).toEqual([
       ['Articles/Kept/C.md', 'Articles/C.md', []],

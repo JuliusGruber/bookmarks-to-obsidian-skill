@@ -1,51 +1,26 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { writeFile, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildFrontmatter } from '../bookmarks-to-obsidian/scripts/src/frontmatter.mjs';
+import { useTempVault, note, run } from './helpers.mjs';
 
-const CLI = fileURLToPath(new URL('../bookmarks-to-obsidian/scripts/organize.mjs', import.meta.url));
-
+const tmp = useTempVault('b2o-organize-');
+const { put } = tmp;
 let vault;
-
-function run(args, input) {
-  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', input });
-  let json = null;
-  try { json = JSON.parse(r.stdout); } catch { /* not JSON */ }
-  return { code: r.status, json, stdout: r.stdout, stderr: r.stderr };
-}
-
-async function put(rel, title, tags = []) {
-  const full = join(vault, rel);
-  await mkdir(join(full, '..'), { recursive: true });
-  await writeFile(full, buildFrontmatter({
-    title,
-    source: `https://example.com/${title}`,
-    created: '2026-06-14',
-    tags: ['clippings', 'bookmark-import', ...tags],
-  }) + '\nSome body text.\n', 'utf8');
-}
-
-beforeEach(async () => {
-  vault = await mkdtemp(join(tmpdir(), 'b2o-organize-'));
-});
-afterEach(async () => {
-  await rm(vault, { recursive: true, force: true });
+beforeEach(() => {
+  vault = tmp.path;
 });
 
 describe('organize.mjs', () => {
   it('taxonomy prints the Taxonomy report as JSON', async () => {
-    await put('Articles/A.md', 'Alpha', ['topic/mcp/apps']);
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/mcp/apps'] }));
     const { code, json } = run(['taxonomy', '--vault', vault]);
     expect(code).toBe(0);
     expect(json.topics.map((t) => t.topic)).toEqual(['topic/mcp', 'topic/mcp/apps']);
   });
 
   it('digest prints the Inbox digest for the given Inbox', async () => {
-    await put('Inbox/A.md', 'Alpha');
+    await put('Inbox/A.md', note({ title: 'Alpha' }));
     const { code, json } = run(['digest', '--vault', vault, '--inbox', 'Inbox', '--min-words', '2']);
     expect(code).toBe(0);
     expect(json.notes).toHaveLength(1);
@@ -53,7 +28,7 @@ describe('organize.mjs', () => {
   });
 
   it('file applies a plan from a file, into the folder named by --filed', async () => {
-    await put('Clippings/A.md', 'Alpha');
+    await put('Clippings/A.md', note({ title: 'Alpha' }));
     const planPath = join(vault, 'plan.json');
     await writeFile(planPath, JSON.stringify({ notes: [{ file: 'A.md', topics: ['topic/mcp'] }] }));
 
@@ -69,7 +44,7 @@ describe('organize.mjs', () => {
   });
 
   it('file reads the plan from stdin and exits 2 when the plan is refused', async () => {
-    await put('Clippings/A.md', 'Alpha');
+    await put('Clippings/A.md', note({ title: 'Alpha' }));
     const plan = JSON.stringify({ notes: [{ file: 'A.md', topics: ['topic/Bad'] }] });
 
     const { code, json } = run(['file', '--vault', vault, '--plan', '-'], plan);
@@ -84,9 +59,9 @@ describe('organize.mjs', () => {
   });
 
   it('digest --topic digests the notes of one Topic, and file --topic re-files them where they are', async () => {
-    await put('Articles/A.md', 'Alpha', ['topic/agents']);
-    await put('Articles/B.md', 'Beta', ['topic/agents/loops']);
-    await put('Clippings/C.md', 'Gamma');
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agents'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents/loops'] }));
+    await put('Clippings/C.md', note({ title: 'Gamma' }));
 
     const digest = run(['digest', '--vault', vault, '--topic', 'topic/agents']);
     expect(digest.code).toBe(0);
@@ -115,7 +90,7 @@ describe('organize.mjs', () => {
   });
 
   it('rewrite previews with --dry-run, then replaces the Topic on every note', async () => {
-    await put('Articles/A.md', 'Alpha', ['topic/looping']);
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/looping'] }));
     const args = ['rewrite', '--vault', vault, '--from', 'topic/looping', '--to', 'topic/agent-loops'];
 
     const dry = run([...args, '--dry-run']);
@@ -132,7 +107,7 @@ describe('organize.mjs', () => {
   });
 
   it('rewrite exits 2 when the rewrite is refused or a Topic is missing', async () => {
-    await put('Articles/A.md', 'Alpha', ['topic/looping']);
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/looping'] }));
 
     const refused = run(['rewrite', '--vault', vault, '--from', 'topic/looping', '--to', 'topic/Agent Loops']);
     expect(refused.code).toBe(2);
@@ -145,7 +120,7 @@ describe('organize.mjs', () => {
   });
 
   it('decline stores a declined suggestion in the given Inbox and declined reads it back', async () => {
-    await put('Articles/A.md', 'Alpha', ['topic/looping']);
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/looping'] }));
     expect(run(['declined', '--vault', vault, '--inbox', 'Inbox']).json.declined).toEqual([]);
 
     const declineArgs = ['decline', '--vault', vault, '--inbox', 'Inbox', '--kind', 'merge',

@@ -1,12 +1,15 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createBase } from '../bookmarks-to-obsidian/scripts/src/base.mjs';
+import { useTempVault } from './helpers.mjs';
 
+const tmp = useTempVault('b2o-base-');
+const { read } = tmp;
 let vault;
-
-const read = (rel) => readFile(join(vault, rel), 'utf8');
+beforeEach(() => {
+  vault = tmp.path;
+});
 
 // The Base for the default folders, written out by hand from the Bases schema:
 // a global filter, display names under `note.`/`file.` keys, and two table
@@ -59,13 +62,6 @@ views:
       - property: file.name
         direction: ASC
 `;
-
-beforeEach(async () => {
-  vault = await mkdtemp(join(tmpdir(), 'b2o-base-'));
-});
-afterEach(async () => {
-  await rm(vault, { recursive: true, force: true });
-});
 
 describe('createBase', () => {
   it('creates the Base at the vault root, named after the folder for filed notes, with the two views', async () => {

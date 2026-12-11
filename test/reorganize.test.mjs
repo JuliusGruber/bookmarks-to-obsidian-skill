@@ -1,6 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { join } from 'node:path';
 import {
   rewriteTopic,
@@ -8,52 +6,22 @@ import {
   declineSuggestion,
 } from '../bookmarks-to-obsidian/scripts/src/reorganize.mjs';
 import { readTags } from '../bookmarks-to-obsidian/scripts/src/note-frontmatter.mjs';
-import { buildFrontmatter } from '../bookmarks-to-obsidian/scripts/src/frontmatter.mjs';
+import { useTempVault, note } from './helpers.mjs';
 
+const tmp = useTempVault('b2o-reorganize-');
+const { put, read, snapshot } = tmp;
 let vault;
+beforeEach(() => {
+  vault = tmp.path;
+});
 
-/** A note as the importer writes it, plus Topic tags. */
-function note(title, tags = []) {
-  return buildFrontmatter({
-    title,
-    source: `https://example.com/${encodeURIComponent(title)}`,
-    created: '2026-06-14',
-    tags: ['clippings', 'bookmark-import', ...tags],
-  }) + `\nBody of ${title}.\n`;
-}
-
-async function put(rel, text) {
-  const full = join(vault, rel);
-  await mkdir(join(full, '..'), { recursive: true });
-  await writeFile(full, text, 'utf8');
-}
-
-const read = (rel) => readFile(join(vault, rel), 'utf8');
 const topicsOf = async (rel) => readTags(await read(rel)).filter((t) => t.startsWith('topic/'));
-
-/** Every file in the vault with its content, to prove that nothing changed. */
-async function snapshot(dir = vault, prefix = '') {
-  const out = {};
-  for (const e of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-    const rel = prefix ? `${prefix}/${e.name}` : e.name;
-    if (e.isDirectory()) Object.assign(out, await snapshot(join(dir, e.name), rel));
-    else out[rel] = await readFile(join(dir, e.name), 'utf8');
-  }
-  return out;
-}
-
-beforeEach(async () => {
-  vault = await mkdtemp(join(tmpdir(), 'b2o-reorganize-'));
-});
-afterEach(async () => {
-  await rm(vault, { recursive: true, force: true });
-});
 
 describe('rewriteTopic', () => {
   it('replaces the Topic on every note that carries it, in the Inbox and among the filed notes', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/looping']));
-    await put('Clippings/B.md', note('Beta', ['topic/looping', 'topic/evals']));
-    await put('Articles/C.md', note('Gamma', ['topic/evals']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/looping'] }));
+    await put('Clippings/B.md', note({ title: 'Beta', tags: ['topic/looping', 'topic/evals'] }));
+    await put('Articles/C.md', note({ title: 'Gamma', tags: ['topic/evals'] }));
 
     const result = await rewriteTopic(vault, { from: 'topic/looping', to: 'topic/agent-loops' });
 
@@ -73,9 +41,9 @@ describe('rewriteTopic', () => {
   });
 
   it('carries the Subtopics along when a parent Topic is rewritten', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/mcp']));
-    await put('Articles/B.md', note('Beta', ['topic/mcp/apps']));
-    await put('Articles/C.md', note('Gamma', ['topic/mcp-servers']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/mcp'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/mcp/apps'] }));
+    await put('Articles/C.md', note({ title: 'Gamma', tags: ['topic/mcp-servers'] }));
 
     const result = await rewriteTopic(vault, { from: 'topic/mcp', to: 'topic/model-context-protocol' });
 
@@ -87,8 +55,8 @@ describe('rewriteTopic', () => {
   });
 
   it('leaves the target tag exactly once on a note that already has it (merge)', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/agent-loops', 'topic/looping']));
-    await put('Articles/B.md', note('Beta', ['topic/looping', 'topic/evals', 'topic/agent-loops']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/agent-loops', 'topic/looping'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/looping', 'topic/evals', 'topic/agent-loops'] }));
 
     await rewriteTopic(vault, { from: 'topic/looping', to: 'topic/agent-loops' });
 
@@ -97,8 +65,8 @@ describe('rewriteTopic', () => {
   });
 
   it('nests a Topic under another and lifts a Subtopic to the top level', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/apps']));
-    await put('Articles/B.md', note('Beta', ['topic/agents/evals']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/apps'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agents/evals'] }));
 
     const nest = await rewriteTopic(vault, { from: 'topic/apps', to: 'topic/mcp/apps' });
     const lift = await rewriteTopic(vault, { from: 'topic/agents/evals', to: 'topic/evals' });
@@ -110,9 +78,9 @@ describe('rewriteTopic', () => {
   });
 
   it('drops the parent tag when a nesting leaves a note with a Topic and its own Subtopic', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/mcp', 'topic/apps']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/mcp', 'topic/apps'] }));
     // An unrelated parent and Subtopic pair on the same note is not this rewrite's business.
-    await put('Articles/B.md', note('Beta', ['topic/x', 'topic/x/y', 'topic/apps']));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/x', 'topic/x/y', 'topic/apps'] }));
 
     await rewriteTopic(vault, { from: 'topic/apps', to: 'topic/mcp/apps' });
 
@@ -121,7 +89,7 @@ describe('rewriteTopic', () => {
   });
 
   it('refuses a malformed target and changes nothing', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/mcp']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/mcp'] }));
     const before = await snapshot();
 
     const cases = [
@@ -140,8 +108,8 @@ describe('rewriteTopic', () => {
   });
 
   it('refuses a rewrite that would push a Subtopic past two levels, and changes nothing', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/mcp']));
-    await put('Articles/B.md', note('Beta', ['topic/mcp/apps']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/mcp'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/mcp/apps'] }));
     const before = await snapshot();
 
     const result = await rewriteTopic(vault, { from: 'topic/mcp', to: 'topic/protocols/mcp' });
@@ -182,8 +150,8 @@ describe('rewriteTopic', () => {
   });
 
   it('changes nothing when repeated', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/mcp', 'topic/evals']));
-    await put('Articles/B.md', note('Beta', ['topic/mcp/apps']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/mcp', 'topic/evals'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/mcp/apps'] }));
     await rewriteTopic(vault, { from: 'topic/mcp', to: 'topic/model-context-protocol' });
     const after = await snapshot();
 
@@ -194,8 +162,8 @@ describe('rewriteTopic', () => {
   });
 
   it('dry-run lists the affected notes and changes nothing', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/looping']));
-    await put('Clippings/B.md', note('Beta', ['topic/evals']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/looping'] }));
+    await put('Clippings/B.md', note({ title: 'Beta', tags: ['topic/evals'] }));
     const before = await snapshot();
 
     const result = await rewriteTopic(vault, { from: 'topic/looping', to: 'topic/agent-loops' }, { dryRun: true });
@@ -214,7 +182,7 @@ describe('rewriteTopic', () => {
   it('leaves a note whose tags it cannot edit safely untouched and reports it', async () => {
     const odd = '---\ntitle: Odd\ntags: [topic/looping, # old name\n  mine]\n---\nBody\n';
     await put('Articles/Odd.md', odd);
-    await put('Articles/A.md', note('Alpha', ['topic/looping']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/looping'] }));
 
     const result = await rewriteTopic(vault, { from: 'topic/looping', to: 'topic/agent-loops' });
 
@@ -241,9 +209,9 @@ describe('declined suggestions', () => {
   });
 
   it('stores a declined suggestion and reads it back with its kind, Topics and counts', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/looping']));
-    await put('Articles/B.md', note('Beta', ['topic/agent-loops']));
-    await put('Articles/C.md', note('Gamma', ['topic/agent-loops/ralph']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/looping'] }));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/agent-loops'] }));
+    await put('Articles/C.md', note({ title: 'Gamma', tags: ['topic/agent-loops/ralph'] }));
 
     const result = await declineSuggestion(
       vault,
@@ -261,7 +229,7 @@ describe('declined suggestions', () => {
     expect(JSON.parse(await read('Clippings/.declined-suggestions.json')).declined).toEqual([entry]);
 
     // Reading back adds today's count, so a marked change since is visible.
-    await put('Articles/D.md', note('Delta', ['topic/looping']));
+    await put('Articles/D.md', note({ title: 'Delta', tags: ['topic/looping'] }));
     expect((await readDeclined(vault)).declined).toEqual([{
       kind: 'merge',
       topics: [
@@ -273,11 +241,11 @@ describe('declined suggestions', () => {
   });
 
   it('keeps earlier entries, and replaces the entry of a suggestion declined again', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/looping']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/looping'] }));
     await declineSuggestion(vault, { kind: 'rename', topics: ['topic/looping', 'topic/loops'] }, { now: '2026-12-01' });
     await declineSuggestion(vault, { kind: 'nest', topics: ['topic/looping', 'topic/agents/looping'] }, { now: '2026-12-02' });
 
-    await put('Articles/B.md', note('Beta', ['topic/looping']));
+    await put('Articles/B.md', note({ title: 'Beta', tags: ['topic/looping'] }));
     await declineSuggestion(vault, { kind: 'rename', topics: ['topic/looping', 'topic/loops'] }, { now: '2026-12-11' });
 
     expect((await readDeclined(vault)).declined.map((d) => [d.kind, d.declinedAt, d.topics[0].count])).toEqual([
@@ -287,7 +255,7 @@ describe('declined suggestions', () => {
   });
 
   it('stores nothing in a dry-run and reports the entry it would store', async () => {
-    await put('Articles/A.md', note('Alpha', ['topic/looping']));
+    await put('Articles/A.md', note({ title: 'Alpha', tags: ['topic/looping'] }));
     const before = await snapshot();
     const suggestion = { kind: 'merge', topics: ['topic/looping', 'topic/agent-loops'] };
 
