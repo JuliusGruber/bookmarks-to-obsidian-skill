@@ -8,7 +8,7 @@ import { sanitizeFilename, uniqueFilename } from './note.mjs';
  *
  *   candidate: { slot, title, fingerprint, bm, norm, ... } (passed through).
  *   opts.distance     — SimHash near threshold (default 6).
- *   opts.existingNames — Set of taken inbox filenames; mutated as names are assigned.
+ *   opts.existingNames — Set of note filenames taken anywhere in the vault; mutated as names are assigned.
  *   opts.dedup        — false disables classification (everything accepted).
  *
  * Mutates contentIndex (grows it with each accepted note) and existingNames.

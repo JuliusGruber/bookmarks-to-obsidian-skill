@@ -56,11 +56,14 @@ const SKIP_DIRS = new Set(['.git', '.obsidian', 'node_modules', '.trash']);
  * Walk every .md in the vault. Always collect normalized `source:` URLs. When
  * `content` is true (default) also fingerprint each note's title+body into a
  * content index — the live scan is the source of truth: it sees hand-added and
- * moved notes the manifest never recorded. Returns { urls:Set, content:contentIndex }.
+ * moved notes the manifest never recorded. Also collect the file name of every
+ * note in any folder, so a new note can get a name that is unique vault-wide.
+ * Returns { urls:Set, content:contentIndex, names:Set }.
  */
 export async function scanVault(vaultPath, { content: buildContent = true } = {}) {
   const urls = new Set();
   const content = createContentIndex();
+  const names = new Set();
   async function walk(dir) {
     let entries;
     try {
@@ -75,6 +78,7 @@ export async function scanVault(vaultPath, { content: buildContent = true } = {}
         continue;
       }
       if (!(e.isFile() && e.name.toLowerCase().endsWith('.md'))) continue;
+      names.add(e.name);
 
       if (!buildContent) {
         const src = await readSourceField(full);
@@ -90,7 +94,7 @@ export async function scanVault(vaultPath, { content: buildContent = true } = {}
     }
   }
   await walk(vaultPath);
-  return { urls, content };
+  return { urls, content, names };
 }
 
 /** Read just the frontmatter `source:` (used on the no-content-dedup fast path). */
