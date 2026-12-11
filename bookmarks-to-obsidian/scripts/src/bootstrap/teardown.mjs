@@ -27,10 +27,16 @@ export function listenerPidCommand(platform, port) {
   return { cmd: 'lsof', args: ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'] };
 }
 
+/** Foreign-address column of a listening socket in `netstat -ano`. */
+const LISTENER_FOREIGN = new Set(['0.0.0.0:0', '[::]:0', '*:*']);
+
 /**
  * Parse listener PIDs from the command's stdout.
- *   win32 -> scan `netstat -ano` rows; keep TCP + LISTENING rows whose LOCAL
- *            address (column 2) ends in `:port`, take the trailing PID column.
+ *   win32 -> scan `netstat -ano` rows; keep TCP rows whose LOCAL address
+ *            (column 2) ends in `:port` and whose FOREIGN address (column 3) is
+ *            the wildcard a listening socket has, take the trailing PID column.
+ *            The state column is not read: Windows prints it in the display
+ *            language (LISTENING, ABHÖREN, ...).
  *   posix -> `lsof -t` already prints one PID per line, pre-filtered by port.
  * Returns numbers, deduped, in first-seen order. `port` (default 3222, the gateway
  * port) is only consulted for the win32 netstat scan.
@@ -47,8 +53,8 @@ export function parseListenerPids(platform, output, port = 3222) {
     for (const raw of text.split(/\r?\n/)) {
       const cols = raw.trim().split(/\s+/);
       if (cols.length < 5) continue;
-      const [proto, local, , state, pid] = cols;
-      if (proto !== 'TCP' || state !== 'LISTENING') continue;
+      const [proto, local, foreign, , pid] = cols;
+      if (proto !== 'TCP' || !LISTENER_FOREIGN.has(foreign)) continue;
       if (!local.endsWith(`:${port}`)) continue;
       push(pid);
     }

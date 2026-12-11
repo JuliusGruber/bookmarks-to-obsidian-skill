@@ -77,6 +77,25 @@ describe('parseListenerPids (win32 netstat -ano)', () => {
     const line = '  TCP    0.0.0.0:19223          0.0.0.0:0              LISTENING       4242\r\n';
     expect(parseListenerPids('win32', line, 9223)).toEqual([]);
   });
+
+  it('finds the listener when Windows prints the state in another language', () => {
+    // German Windows: ABHÖREN / WARTEND / HERGESTELLT, and the Ö arrives as a
+    // codepage-dependent byte. Captured from a real machine.
+    const german = [
+      '  Proto  Lokale Adresse         Remoteadresse          Status           PID',
+      '  TCP    127.0.0.1:3222         0.0.0.0:0              ABH�REN         49176',
+      '  TCP    127.0.0.1:3222         127.0.0.1:57103        WARTEND         0',
+      '  TCP    127.0.0.1:3222         127.0.0.1:60809        HERGESTELLT     49176',
+      '  TCP    127.0.0.1:60810        127.0.0.1:3222         HERGESTELLT     7777',
+      '',
+    ].join('\r\n');
+    expect(parseListenerPids('win32', german, 3222)).toEqual([49176]);
+  });
+
+  it('ignores a connection row on the port, whatever its state', () => {
+    const line = '  TCP    127.0.0.1:3222         127.0.0.1:57103        ESTABLISHED     4242\r\n';
+    expect(parseListenerPids('win32', line, 3222)).toEqual([]);
+  });
 });
 
 describe('parseListenerPids (posix lsof -t)', () => {
