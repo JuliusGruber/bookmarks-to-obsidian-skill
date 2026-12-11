@@ -1,6 +1,6 @@
 ---
 name: bookmarks-to-obsidian
-description: Use when the user wants to import, sync, or pull their Chrome bookmarks into an Obsidian vault as full-article markdown notes — e.g. "import my AI bookmarks", "sync bookmarks to obsidian", "pull new bookmarks into the vault", "clip my bookmarked articles". Covers the AI reading folder in synced Chrome bookmarks.
+description: Use when the user wants to import, sync, or pull their Chrome bookmarks into an Obsidian vault as full-article markdown notes — e.g. "import my AI bookmarks", "sync bookmarks to obsidian", "pull new bookmarks into the vault", "clip my bookmarked articles" — or wants the notes in the vault's Inbox filed by Topic, e.g. "file my inbox", "file the new notes". Covers the AI reading folder in synced Chrome bookmarks.
 ---
 
 # Bookmarks → Obsidian
@@ -16,13 +16,14 @@ the render looks thin or like a cookie/paywall shell, also raw-fetches and keeps
 the better of the two — so it never does worse than before. The work is a
 deterministic Node CLI; this skill is the thin operator that health-checks it,
 lists the genuinely-new bookmarks, walks them with you one-by-one (keep/skip),
-imports the ones you keep, summarizes the JSON report, and shuts the whole stack
-down when the session is finished. A "just import everything" bulk escape remains
-for when you don't want to choose.
+imports the ones you keep, summarizes the JSON report, files every note in the
+Inbox by Topic, and shuts the whole stack down when the session is finished. A
+"just import everything" bulk escape remains for when you don't want to choose.
 
 ## When to use
 
 - "import my AI bookmarks", "sync bookmarks to obsidian", "pull new bookmarks into the vault"
+- "file my inbox", "file the new notes" → Filing on its own (see Filing).
 - **Not** for editing/searching bookmarks (use `chrome-bookmarks-gateway`) or one-off single-URL clips.
 
 ## Prerequisites
@@ -56,7 +57,9 @@ wipes them. Read/write it via the bundled CLI, run from the skill folder:
 - `node scripts/src/bootstrap/config.mjs --consent` — record consent (stamps `consentedAt`).
 
 Fields: `vault` (Obsidian vault root), `folder` (default `Mobile Lesezeichen/AI`),
-`inbox` (default `Clippings`), `consentedAt`.
+`inbox` (default `Clippings`), `filed` (the folder for filed notes, default
+`Articles`), `consentedAt`. `inbox` and `filed` are vault-relative; when one is
+set, pass it to the scripts as `--inbox` / `--filed`.
 
 **First use:** if `vault` is unset, ask the user for their Obsidian vault path and
 validate it — the directory **must exist** (reject and re-ask if not); a missing
@@ -72,7 +75,7 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
   rendered and extracted with in-page Defuddle, and the tab is closed.
   `render.mjs` leaves the gateway's Chrome running *during* the import
   (connect/disconnect only); the skill explicitly tears the whole stack down —
-  container, proxy, and that Chrome — as its final step (Workflow step 8).
+  container, proxy, and that Chrome — as its final step (Workflow step 9).
 - **Pick-the-better:** if the render is missing, below `--min-words`, or looks
   like a consent/paywall/JS shell, the importer also raw-fetches and keeps the
   better extraction. Each `imported` item reports `path`: `rendered` or
@@ -121,8 +124,9 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
    (each `{ id, title, url, domain }`, in bookmark order). `--list` is read-only —
    no notes, no manifest writes.
 3. **Nothing new?** If `new` is empty, tell the user "No new bookmarks" (and
-   mention `meta.counts.declined` if it is > 0), then **tear down the stack
-   (step 8) and stop**.
+   mention `meta.counts.declined` if it is > 0). Still **file the Inbox
+   (step 8)** — it may hold leftovers — then **tear down the stack (step 9) and
+   stop**.
 4. **Announce the count and offer a cap.** Say "N new bookmarks." Then one
    `AskUserQuestion`:
    - **Walk all N** → step 5 over every id.
@@ -153,7 +157,11 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
      (e.g. an id deleted between list and import) are surfaced here too.
    - Offer next: `--retry-failed`, open the inbox, or `--reset-declined` to
      un-hide every declined bookmark.
-8. **Tear down the stack (session finished).** Once the work for this session is
+8. **File the Inbox.** Run the Filing step (see Filing below) over everything in
+   the Inbox, not only the notes of this run, and add its summary to the report.
+   Do not ask first. Skip it when step 6 ran with `--dry-run`: no note was
+   written.
+9. **Tear down the stack (session finished).** Once the work for this session is
    done, shut the whole stack down — symmetric to the bootstrap in step 1. Run
    from the skill's own folder:
    ```
@@ -174,6 +182,69 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
      never the user's everyday browser or data. Sign-in is preserved (Chrome is
      closed, not wiped), so the next `node scripts/bootstrap.mjs` relaunches a
      signed-in Chrome with no re-sync.
+
+## Filing
+
+Filing gives every note in the Inbox its **Topics** and moves it to the folder
+for filed notes. A Topic is a tag under `topic/`; a Subtopic is a nested tag
+(`topic/mcp/apps`). Folders only say whether a note is still in the Inbox or has
+been filed, so a note can carry several Topics. You make every decision;
+`scripts/organize.mjs` reports facts and carries out your plan. It works on the
+files directly: no gateway, no Chrome and no running Obsidian are needed.
+
+Filing runs as step 8 of every import. **On its own** ("file my inbox"): read
+`vault`, `inbox` and `filed` from the config, then do the steps below — skip the
+bootstrap, the import and the teardown.
+
+All three commands take `--vault "<config.vault>"`, plus `--inbox` / `--filed`
+when the config sets them, and print one JSON object.
+
+1. **Learn the Taxonomy.** `node scripts/organize.mjs taxonomy --vault "<vault>"`
+   lists every Topic in the vault: `topics[]` with `topic`, `count` (Subtopic
+   notes included), `direct` and `sampleTitles`. Run it every time; the vault is
+   the only list of Topics, and the maintainer may have changed it by hand.
+2. **Read the Inbox digest.** `node scripts/organize.mjs digest --vault "<vault>"`
+   returns `notes[]`, one per note in the Inbox: `file`, `title`, `description`,
+   `source`, `headings`, `excerpt` (the first words), `wordCount` and `tooShort`.
+   If `notes` is empty, say "Inbox is empty" and stop.
+3. **Decide the Topics of each note** from its digest. Open the full note only
+   when the digest leaves you undecided.
+   - **Prefer an existing Topic.** Create a new Topic or Subtopic only when none
+     fits, even for a single note; never force a note into a wrong Topic.
+   - **One to three Topics per note**: every subject the note is really about.
+   - **Subject only.** No Topic for quality, author or form (`good`, `news`,
+     `papers`), and no catch-all such as `misc`.
+   - **Names** are lowercase kebab-case under the prefix: `topic/agent-loops`.
+   - **At most two levels**: `topic/mcp` and `topic/mcp/apps`, never deeper.
+   - **A Subtopic note carries no parent tag**: `topic/mcp/apps` alone, not
+     `topic/mcp` next to it. The Subtopic already counts under its parent.
+   - **Too thin to judge → leave it in the Inbox.** A paywall stub or an empty
+     shell gets no Topics; leave it out of the plan. `tooShort` marks the
+     candidates, but you decide: a short note with a clear subject is filed.
+4. **Write the Filing plan** as JSON, with only the notes you file:
+   ```json
+   { "notes": [ { "file": "Some Note.md", "topics": ["topic/mcp/apps", "topic/evals"] } ] }
+   ```
+   `file` is the `file` value from the digest. Save the plan to a temporary file
+   outside the vault.
+5. **Apply it.** `node scripts/organize.mjs file --vault "<vault>" --plan <plan.json>`.
+   Add `--dry-run` to preview: same output, nothing changes. The command adds the
+   Topics to each note's `tags` (the other tags stay), moves the note to the
+   folder for filed notes and leaves its images where they are.
+   - `error: "plan-refused"` (exit code 2): nothing changed. `problems[]` names
+     each note and Topic at fault (`wrong-prefix`, `not-kebab-case`, `too-deep`,
+     `parent-of-subtopic`, `no-topics`, `not-in-inbox`, `not-a-note-name`, `listed-twice`). Fix the
+     plan and apply it again.
+   - `collisions[]`: the folder for filed notes already holds a note of that
+     name. That note stayed in the Inbox, untouched. Report it; do not rename or
+     overwrite anything yourself.
+   - `alreadyFiled[]`: notes a previous run of the same plan filed. Applying a
+     plan twice is safe.
+6. **Summarize the run** in prose:
+   - each filed note with its Topics (`filed[]`: `title`, `topics`);
+   - **newly created Topics**, called out separately (`newTopics[]`);
+   - the notes left in the Inbox, each with the reason: too thin to judge, or a
+     name collision.
 
 ## Report statuses
 

@@ -1,6 +1,6 @@
 // Per-user state & configuration, kept OUTSIDE the skill folder so re-copying
 // the skill never wipes consent or config. One JSON file holds everything:
-//   { consentedAt, vault, folder, inbox }
+//   { consentedAt, vault, folder, inbox, filed }
 //
 // The pure resolver/read/write are unit-tested; the CLI at the bottom is the
 // thin entry point Claude and bootstrap.mjs call so path resolution lives in one

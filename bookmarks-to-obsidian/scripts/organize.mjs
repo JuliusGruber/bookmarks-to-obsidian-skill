@@ -1,0 +1,147 @@
+#!/usr/bin/env node
+// Organize the vault by Topic (deterministic CLI).
+//
+// Reports facts as JSON and carries out a plan that Claude hands it as JSON.
+// It makes no decisions and calls no model, and it works through the file
+// system, so Obsidian may be closed.
+//
+// Usage:
+//   node organize.mjs <command> --vault <path> [options]
+//
+// See --help for the commands and flags.
+
+import { readFile, stat } from 'node:fs/promises';
+import { isAbsolute, resolve } from 'node:path';
+import {
+  taxonomyReport,
+  inboxDigest,
+  applyFilingPlan,
+  DEFAULT_INBOX,
+  DEFAULT_FILED,
+} from './src/filing.mjs';
+import { DIGEST_MIN_WORDS, DIGEST_WORDS } from './src/digest.mjs';
+
+const HELP = `organize — file the notes of an Obsidian vault by Topic.
+
+Commands:
+  taxonomy               Taxonomy report: every Topic (tag under topic/) with its
+                         note count and sample titles. Read-only.
+  digest                 Inbox digest: title, description, source, headings and the
+                         first words of every note in the Inbox. Read-only.
+  file                   Apply a Filing plan: add the Topic tags and move each note
+                         from the Inbox to the folder for filed notes.
+
+Required:
+  --vault <path>         Absolute path to the Obsidian vault root.
+
+Options:
+  --inbox <subpath>      Vault-relative Inbox folder (default: ${DEFAULT_INBOX}).
+  --filed <subpath>      Vault-relative folder for filed notes (default: ${DEFAULT_FILED}).
+  --plan <file|->        file: the plan as a JSON file, or - for stdin.
+                         { "notes": [ { "file": "Note.md", "topics": ["topic/mcp"] } ] }
+  --dry-run              file: print what would happen, change nothing.
+  --words <N>            digest: words in each excerpt (default: ${DIGEST_WORDS}).
+  --min-words <N>        digest: below this a note is marked tooShort (default: ${DIGEST_MIN_WORDS}).
+  -h, --help             Show this help.
+
+Output: one JSON object on stdout. Exit code 2 on an error or a refused plan.`;
+
+function parseArgs(argv) {
+  const opts = {
+    command: null,
+    vault: null,
+    inbox: DEFAULT_INBOX,
+    filed: DEFAULT_FILED,
+    plan: null,
+    dryRun: false,
+    words: DIGEST_WORDS,
+    minWords: DIGEST_MIN_WORDS,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    const next = () => argv[(i += 1)];
+    switch (a) {
+      case '--vault': opts.vault = next(); break;
+      case '--inbox': opts.inbox = next(); break;
+      case '--filed': opts.filed = next(); break;
+      case '--plan': opts.plan = next(); break;
+      case '--dry-run': opts.dryRun = true; break;
+      case '--words': opts.words = Number(next()); break;
+      case '--min-words': opts.minWords = Number(next()); break;
+      case '-h': case '--help': opts.help = true; break;
+      default:
+        if (a.startsWith('-') || opts.command) throw new Error(`Unknown argument: ${a}`);
+        opts.command = a;
+    }
+  }
+  return opts;
+}
+
+function print(obj) {
+  process.stdout.write(`${JSON.stringify(obj, null, 2)}\n`);
+}
+
+function fail(error, detail) {
+  print({ error, detail });
+  process.exit(2);
+}
+
+async function readStdin() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readPlan(spec) {
+  let raw;
+  try {
+    raw = spec === '-' ? await readStdin() : await readFile(spec, 'utf8');
+  } catch (e) {
+    return fail('plan-unreadable', e.message);
+  }
+  try {
+    return JSON.parse(raw.replace(/^﻿/, ''));
+  } catch (e) {
+    return fail('invalid-plan', `The plan is not valid JSON: ${e.message}`);
+  }
+}
+
+const COMMANDS = {
+  taxonomy: (vault) => taxonomyReport(vault),
+  digest: (vault, opts) => inboxDigest(vault, { inbox: opts.inbox, words: opts.words, minWords: opts.minWords }),
+  file: async (vault, opts) => {
+    if (!opts.plan) return fail('missing-plan', 'Pass --plan <file> or --plan - for stdin.');
+    const plan = await readPlan(opts.plan);
+    return applyFilingPlan(vault, plan, { inbox: opts.inbox, filed: opts.filed, dryRun: opts.dryRun });
+  },
+};
+
+async function main() {
+  let opts;
+  try {
+    opts = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    return fail('bad-arguments', e.message);
+  }
+  if (opts.help || (!opts.command && !opts.vault)) {
+    process.stdout.write(`${HELP}\n`);
+    return;
+  }
+  const command = COMMANDS[opts.command];
+  if (!command) return fail('unknown-command', `Expected one of: ${Object.keys(COMMANDS).join(', ')}.`);
+  if (!opts.vault) return fail('missing-vault', 'Pass --vault <path>.');
+
+  const vault = isAbsolute(opts.vault) ? opts.vault : resolve(opts.vault);
+  const isDir = await stat(vault).then((s) => s.isDirectory(), () => false);
+  if (!isDir) return fail('vault-not-found', `No folder at ${vault}.`);
+
+  const result = await command(vault, opts);
+  print(result);
+  if (result && result.ok === false) process.exitCode = 2;
+}
+
+main().catch((e) => {
+  process.stderr.write(`${e.stack || e}\n`);
+  fail('unexpected', e.message || String(e));
+});
