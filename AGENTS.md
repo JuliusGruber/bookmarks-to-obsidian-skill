@@ -1,34 +1,22 @@
 # Repository conventions
 
-## Specs and plans live at the repo root
+## Specs and tickets live in GitHub Issues
 
-All design specs and implementation plans go in **root-level** folders named
-`specs/` and `plans/`:
+New specs and the tickets that implement them are **GitHub issues**, not files.
+See the `## Agent skills` section below and `docs/agents/issue-tracker.md`.
 
-- `specs/` — design specs (the "what" and "why": requirements, design decisions).
-- `plans/` — implementation plans (the "how": ordered, executable task lists).
+### `specs/` and `plans/` are retired
 
-Do **not** nest these under `docs/`, `docs/superpowers/`, or any other parent.
-There is exactly one `specs/` and one `plans/` directory, both at the repository
-root.
+The root-level `specs/` and `plans/` folders are a **read-only archive** from
+when this repo used the superpowers plugin. They are kept as the record of why
+existing code looks the way it does:
 
-### Naming
+- `specs/YYYY-MM-DD-<slug>-design.md` — design specs (the "what" and "why").
+- `plans/YYYY-MM-DD-<slug>.md` — the matching implementation plans (the "how"),
+  sharing the same `YYYY-MM-DD-<slug>` stem.
 
-Prefix every file with the ISO date it was created:
-
-- Spec: `specs/YYYY-MM-DD-<slug>-design.md`
-- Plan: `plans/YYYY-MM-DD-<slug>.md`
-
-A spec and its corresponding plan share the same `YYYY-MM-DD-<slug>` stem, e.g.
-`specs/2026-06-13-selectable-bookmark-import-design.md` pairs with
-`plans/2026-06-13-selectable-bookmark-import.md`.
-
-### When writing new specs/plans
-
-Whenever you (or a skill such as `superpowers:writing-plans` /
-`superpowers:brainstorming`) produce a spec or plan, write it directly into the
-root `specs/` or `plans/` folder following the naming above — never into a
-skill-specific or `docs/`-nested subfolder.
+Read them for context. Do **not** add new files to either folder, and do not
+create spec or plan files anywhere else in the repo.
 
 ## Tests live at the repo root, outside the skill folder
 
