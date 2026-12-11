@@ -24,6 +24,7 @@ Inbox by Topic, and shuts the whole stack down when the session is finished. A
 
 - "import my AI bookmarks", "sync bookmarks to obsidian", "pull new bookmarks into the vault"
 - "file my inbox", "file the new notes" → Filing on its own (see Filing).
+- "migrate my folders to Topics" → the one-time Migration (see Migration).
 - **Not** for editing/searching bookmarks (use `chrome-bookmarks-gateway`) or one-off single-URL clips.
 
 ## Prerequisites
@@ -374,6 +375,62 @@ The Base is created once. `created: false` means it already exists and was left
 untouched. From then on it is **the maintainer's to edit**: never overwrite,
 regenerate or delete it, also when its content differs from what the command
 would write. Mention it in the summary only when `created` is `true`.
+
+## Migration
+
+A one-time task for a vault whose notes were filed by hand into subject folders
+below the folder for filed notes ("migrate my folders to Topics"). It turns each
+folder into a Topic, moves every note into the one flat folder and removes the
+emptied folders. Like Filing it needs no gateway, no Chrome and no running
+Obsidian: read `vault`, `inbox` and `filed` from the config and skip the
+bootstrap, the import and the teardown. Both commands take `--vault`, plus
+`--inbox` / `--filed` when the config sets them.
+
+1. **Read the folders.** `node scripts/organize.mjs folders --vault "<vault>"`
+   returns `folders[]`: `folder`, `notes`, `otherFiles` and `sampleTitles`. Also
+   run `taxonomy`, so the mapping reuses Topics the vault already has.
+2. **Propose a mapping.** Every folder of the report gets exactly one treatment:
+   - **Inherit**: the folder names a subject. Give it a Topic, following the
+     rules for Topics under Filing. Correct the spelling instead of carrying it
+     over (`PromtEngineering` → `topic/prompt-engineering`). Overlapping folders
+     may share one Topic, and a folder may become a Subtopic.
+   - **File individually**: the folder names a verdict, an author or a form
+     (`GoodStuff`, `News`, `Papers`), or mixes subjects. Its notes go to the
+     Inbox without a Topic.
+3. **Get the maintainer's approval.** Show the mapping as a table (folder, note
+   count, treatment, Topic) and change it until the maintainer approves it.
+   Nothing moves before that.
+4. **Write the mapping** as JSON to a temporary file outside the vault. `folder`
+   is the `folder` value from the report, spelled exactly as it is:
+   ```json
+   { "folders": [ { "folder": "PromtEngineering", "topic": "topic/prompt-engineering" },
+                  { "folder": "GoodStuff", "fileIndividually": true } ] }
+   ```
+5. **Dry-run, then apply.**
+   `node scripts/organize.mjs migrate --vault "<vault>" --mapping <mapping.json> --dry-run`
+   prints every move and tag and changes nothing. Summarize it (notes per
+   treatment, `collisions`, `keptFolders`), then run it again without
+   `--dry-run`. The notes are not re-read: an inherit note gets the Topic added
+   to its `tags` and moves to the flat folder; images stay where they are.
+   - `error: "mapping-refused"` (exit code 2): nothing changed. `problems[]`
+     names each folder at fault: `not-mapped` (the mapping omits it),
+     `no-such-folder`, `no-treatment`, `two-treatments`, `listed-twice`,
+     `not-a-folder-name`, or a malformed Topic (`wrong-prefix`,
+     `not-kebab-case`, `too-deep`). Fix the mapping and apply it again.
+   - `inherited[]` and `toInbox[]`: the moved notes, each with `from` and `to`.
+   - `collisions[]`: a note whose name is already taken in the flat folder or
+     the Inbox, or whose move failed. It stayed in its folder, untouched. Report
+     it; do not rename or overwrite anything yourself.
+   - `removedFolders[]` and `keptFolders[]`: only an empty folder is removed. A
+     kept folder lists what it still holds (`remaining`), such as a collision or
+     a file that is not a note.
+   - **After an interruption, apply the same mapping again.** Moved notes are
+     skipped and no tag is added twice. Folders an earlier run removed come back
+     as `alreadyRemoved[]`; the command remembers them in
+     `.migration-state.json` in the Inbox.
+6. **File the Inbox.** Run Filing (above) for the notes that were moved there.
+7. **Summarize**: notes per Topic, notes sent to the Inbox, folders removed, and
+   every collision and kept folder with its reason.
 
 ## Report statuses
 
