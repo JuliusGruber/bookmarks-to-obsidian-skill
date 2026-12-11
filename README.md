@@ -10,7 +10,7 @@ after a single consent prompt. No manual setup scripts.
 The skill is the **[`bookmarks-to-obsidian/`](./bookmarks-to-obsidian)** folder —
 that's the copy-pastable unit you drop into your Claude skills directory.
 Everything else in this repo is scaffolding that never ships: this README,
-`LICENSE`, the root-level `test/` suite, and the `specs/` and `plans/` folders.
+`LICENSE`, the root-level `test/` suite, and the agent docs under `docs/`.
 
 ## Requirements
 

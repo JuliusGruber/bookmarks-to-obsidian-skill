@@ -5,18 +5,19 @@
 New specs and the tickets that implement them are **GitHub issues**, not files.
 See the `## Agent skills` section below and `docs/agents/issue-tracker.md`.
 
-### `specs/` and `plans/` are retired
+Do not create spec or plan files anywhere in the repo.
 
-The root-level `specs/` and `plans/` folders are a **read-only archive** from
-when this repo used the superpowers plugin. They are kept as the record of why
-existing code looks the way it does:
+### The old `specs/` and `plans/` folders
 
-- `specs/YYYY-MM-DD-<slug>-design.md` — design specs (the "what" and "why").
-- `plans/YYYY-MM-DD-<slug>.md` — the matching implementation plans (the "how"),
-  sharing the same `YYYY-MM-DD-<slug>` stem.
+This repo used the superpowers plugin until December 2026, which kept design
+specs in a root `specs/` folder and implementation plans in `plans/`. Both
+folders were deleted; the git tag `superpowers-archive` points at the last
+commit that contains them. To read one:
 
-Read them for context. Do **not** add new files to either folder, and do not
-create spec or plan files anywhere else in the repo.
+```
+git ls-tree --name-only superpowers-archive specs/ plans/
+git show superpowers-archive:specs/<file>
+```
 
 ## Tests live at the repo root, outside the skill folder
 
