@@ -84,9 +84,10 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
 - **Images** are harvested from the render's own network responses (authenticated,
   defeats hotlink/cookie/CORS); anything not captured is node-fetched, and
   anything still unreachable keeps its remote URL (counted as `imagesRemote`).
-  They are saved to `Clippings/_attachments/` and referenced as Obsidian embeds
-  (`![[name]]`) so links survive when you move notes into `Articles/…`. Tracking
-  pixels (< 33px) are dropped.
+  They are saved to the Inbox's `_attachments/` folder
+  (`Clippings/_attachments/` by default) and referenced as Obsidian embeds
+  (`![[name]]`), so they still resolve after Filing moves a note to the folder
+  for filed notes. Tracking pixels (< 33px) are dropped.
 - A full backfill renders ~3 pages at a time; budget roughly **15–30 minutes for
   ~200 links** (slower than the old fetch-only path). Per-item progress is printed
   to **stderr**. `--dry-run` **does** render (capped to `--limit`, or 10 if no
@@ -158,7 +159,7 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
      (e.g. an id deleted between list and import) are surfaced here too.
    - Offer next: `--retry-failed`, open the inbox, or `--reset-declined` to
      un-hide every declined bookmark.
-8. **File the Inbox.** Run the Filing step (see Filing below) over everything in
+8. **File the Inbox.** Run Filing (see Filing below) over everything in
    the Inbox, not only the notes of this run, and add its summary to the report.
    Do not ask first. Skip it when step 6 ran with `--dry-run`: no note was
    written.
@@ -197,8 +198,9 @@ Filing runs as step 8 of every import. **On its own** ("file my inbox"): read
 `vault`, `inbox` and `filed` from the config, then do the steps below — skip the
 bootstrap, the import and the teardown.
 
-All three commands take `--vault "<config.vault>"`, plus `--inbox` / `--filed`
-when the config sets them, and print one JSON object.
+Every `organize.mjs` command in this file takes `--vault "<config.vault>"`,
+plus `--inbox` / `--filed` when the config sets them, and prints one JSON
+object.
 
 1. **Learn the Taxonomy.** `node scripts/organize.mjs taxonomy --vault "<vault>"`
    lists every Topic in the vault: `topics[]` with `topic`, `count` (Subtopic
@@ -207,7 +209,9 @@ when the config sets them, and print one JSON object.
 2. **Read the Inbox digest.** `node scripts/organize.mjs digest --vault "<vault>"`
    returns `notes[]`, one per note in the Inbox: `file`, `title`, `description`,
    `source`, `headings`, `excerpt` (the first words), `wordCount` and `tooShort`.
-   If `notes` is empty, say "Inbox is empty" and stop.
+   If `notes` is empty, say "Inbox is empty" and go on with step 6: there is
+   nothing to file, but the Base and the Taxonomy review are still due (for
+   example after a Migration in which every folder was inherited).
 3. **Decide the Topics of each note** from its digest. Open the full note only
    when the digest leaves you undecided.
    - **Prefer an existing Topic.** Create a new Topic or Subtopic only when none
@@ -228,32 +232,48 @@ when the config sets them, and print one JSON object.
    ```
    `file` is the `file` value from the digest. Save the plan to a temporary file
    outside the vault.
-5. **Apply it.** `node scripts/organize.mjs file --vault "<vault>" --plan <plan.json>`.
+5. **Apply the plan.** `node scripts/organize.mjs file --vault "<vault>" --plan <plan.json>`.
    Add `--dry-run` to preview: same output, nothing changes. The command adds the
    Topics to each note's `tags` (the other tags stay), moves the note to the
    folder for filed notes and leaves its images where they are.
    - `error: "plan-refused"` (exit code 2): nothing changed. `problems[]` names
      each note and Topic at fault (`wrong-prefix`, `not-kebab-case`, `too-deep`,
-     `parent-of-subtopic`, `no-topics`, `not-in-inbox`, `not-a-note-name`, `listed-twice`). Fix the
-     plan and apply it again.
+     `parent-of-subtopic`, `no-topics`, `not-in-inbox`, `not-a-note-name`,
+     `listed-twice`). Fix the plan and apply it again.
    - `collisions[]`: the folder for filed notes already holds a note of that
-     name. That note stayed in the Inbox, untouched. Report it; do not rename or
-     overwrite anything yourself.
-   - `alreadyFiled[]`: notes a previous run of the same plan filed. Applying a
-     plan twice is safe.
-6. **Summarize the run** in prose:
+     name (`existing`; names that differ only in case count as the same). The
+     note stayed in the Inbox, untouched. Report it; do not rename or overwrite
+     anything yourself.
+   - `notEdited[]`: a note whose `tags` are written in a way the command cannot
+     edit safely (`tags-not-editable`). It stayed in the Inbox, untouched.
+     Report it so the maintainer can tidy its frontmatter by hand.
+   - `alreadyFiled[]`: notes of the plan that are no longer in the Inbox because
+     an earlier run filed them. They are left as they are. Applying a plan twice
+     is safe.
+6. **Create the Base for filed notes.**
+   `node scripts/organize.mjs base --vault "<vault>"` creates an Obsidian Base at
+   the vault root, named after the folder for filed notes (`Articles.base`),
+   with two views: all filed notes, newest first, with title, Topics, author,
+   source and creation date, and the notes still in the Inbox. `--dry-run`
+   previews it and creates nothing.
+   - The Base is created once. `created: false` means it already exists and was
+     left untouched.
+   - From then on it is **the maintainer's to edit**: never overwrite,
+     regenerate or delete it, also when its content differs from what the
+     command would write.
+7. **Summarize the run** in prose:
    - each filed note with its Topics (`filed[]`: `title`, `topics`);
    - **newly created Topics**, called out separately (`newTopics[]`);
-   - the notes left in the Inbox, each with the reason: too thin to judge, or a
-     name collision.
-7. **Review the Taxonomy** and offer Reorganization suggestions (see below).
-   Do this after every Filing run.
+   - the notes left in the Inbox, each with the reason: too thin to judge, a
+     name collision, or tags that could not be edited;
+   - the Base, only when step 6 reported `created: true`.
+8. **Review the Taxonomy** and offer Reorganization suggestions (see below).
+   Do this after every Filing run, also when the Inbox was empty.
 
 ## Reorganization suggestions
 
 After Filing, look at the Taxonomy as a whole and offer zero or more changes to
-it. A suggestion is a `split` (see Splitting a Topic below) or one of four
-kinds that are each one tag rewrite:
+it. There are five kinds of suggestion. Four are each one tag rewrite:
 
 | kind | what it does | rewrite |
 |---|---|---|
@@ -261,6 +281,9 @@ kinds that are each one tag rewrite:
 | `rename` | a Topic gets a better name | `topic/mcp` → `topic/model-context-protocol` |
 | `nest` | a Topic becomes a Subtopic of another | `topic/apps` → `topic/mcp/apps` |
 | `lift` | a Subtopic becomes a top-level Topic | `topic/agents/evals` → `topic/evals` |
+
+The fifth, `split`, divides one Topic into several. No tag rewrite can do that:
+its notes are re-filed one by one (see Splitting a Topic below).
 
 **Nothing changes without the maintainer's approval**, and each suggestion is
 approved or declined on its own.
@@ -276,7 +299,9 @@ approved or declined on its own.
      abbreviation and its long form) are a candidate for a merge or a nesting;
    - a misspelled or unclear name is a candidate for a rename;
    - a Subtopic that has outgrown or no longer fits its parent is a candidate
-     for a lift.
+     for a lift;
+   - a Topic **past about 25 notes** (`count`) whose notes fall into clear
+     groups is a candidate for a split.
    A small Topic that stands on its own is fine. **"Nothing to suggest" is a
    normal outcome**: say so in one line and stop; do not invent a change.
 3. **Skip what was declined.** Drop a candidate whose kind and Topics match an
@@ -284,39 +309,45 @@ approved or declined on its own.
    rule of thumb a `countNow` at least double the `count`, or a Topic declined at
    5 notes that now has 40). When you bring one back, say that it was declined
    before and what has changed.
-4. **Preview each remaining suggestion** to learn which notes it affects:
+4. **Preview each remaining suggestion** to learn which notes it affects. For a
+   split, read the Topic digest (Splitting a Topic, step 1). For the other four
+   kinds:
    `node scripts/organize.mjs rewrite --vault "<vault>" --from <topic> --to <topic> --dry-run`.
    `changed[]` lists each affected note (`file`, `title`, its Topics `before`
    and `after`). Subtopics of `--from` move along with it.
+   - `notEdited[]`: notes that carry the Topic but whose `tags` the command
+     cannot edit safely (`tags-not-editable`). They will keep the old Topic;
+     name them in the suggestion.
    - `error: "rewrite-refused"` (exit code 2): the suggestion cannot be applied
      as it stands; `problems[]` says why (`not-kebab-case`, `wrong-prefix`,
      `too-deep` when a carried Subtopic would land on a third level,
      `same-topic`, `target-inside-source`). Change it or drop it.
-5. **Present the suggestions**, numbered, each with its kind, the rewrite, the
-   reason and the affected notes by title (for a long list the count and a few
-   titles). Ask the maintainer to approve or decline each one separately.
-6. **Apply each approved suggestion**, one at a time, with the same command
-   without `--dry-run`. It rewrites the tag on every note that carries it, in
-   the Inbox and among the filed notes; a note that already has the target keeps
-   it once, and nothing else in a note changes. Running it twice is safe. After
-   an approved suggestion, preview the later ones again if they involve the same
-   Topics.
+5. **Present the suggestions**, numbered, each with its kind, the rewrite (for
+   a split: the proposed new Topics), the reason and the affected notes by title
+   (for a long list the count and a few titles). Ask the maintainer to approve
+   or decline each one separately.
+6. **Apply each approved suggestion**, one at a time. An approved split is
+   applied by re-filing its notes (Splitting a Topic, steps 2 to 5). For the
+   other four kinds run the `rewrite` command without `--dry-run`. It rewrites
+   the tag on every note that carries it, in the Inbox and among the filed
+   notes; a note that already has the target keeps it once, and nothing else in
+   a note changes. Running it twice is safe. After an approved suggestion,
+   preview the later ones again if they involve the same Topics.
 7. **Record each declined suggestion**:
-   `node scripts/organize.mjs decline --vault "<vault>" --kind <merge|rename|nest|lift> --topics "<from>,<to>"`.
-   Give the Topics in the order of the rewrite. The command stores the kind, the
-   Topics and their note counts as of now in `.declined-suggestions.json`, next
-   to the import manifest in the Inbox. A suggestion the maintainer did not
-   answer is neither applied nor recorded.
-8. **Report** what was applied (kind, rewrite, number of notes) and what was
-   declined.
-
-`rewrite`, `declined` and `decline` take `--vault`, and `--inbox` when the
-config sets it, like the Filing commands.
+   `node scripts/organize.mjs decline --vault "<vault>" --kind <merge|rename|nest|lift|split> --topics "<from>,<to>"`.
+   Give the Topics in the order of the rewrite; for a split, the one Topic
+   (`--topics "<topic>"`). The command stores the kind, the Topics and their
+   note counts as of now in `.declined-suggestions.json`, next to the import
+   manifest in the Inbox. A suggestion the maintainer did not answer is neither
+   applied nor recorded.
+8. **Report** what was applied (kind, rewrite or new Topics, number of notes)
+   and what was declined.
 
 ### Splitting a Topic
 
-A `split` divides one Topic into several. It is the one kind a tag rewrite
-cannot apply: each note of the Topic is judged again.
+A `split` is found, presented, approved, declined and skipped in the steps
+above, like the other kinds. Only the way it is applied differs: each note of
+the Topic is judged again.
 
 - **Guideline, not a hard limit:** a Topic past about 25 notes (`count` in the
   Taxonomy report) is a candidate. Suggest a split only when the notes fall into
@@ -326,8 +357,6 @@ cannot apply: each note of the Topic is judged again.
   Topic (`topic/agents` → `topic/agents/loops`, `topic/agents/subagents`) or
   separate Topics. To propose them, read the Topic digest (step 1 below); it
   changes nothing.
-- It is approved, declined and skipped like the other kinds. Record a declined
-  split with `--kind split --topics "<topic>"`.
 
 When the maintainer approves a split:
 
@@ -355,26 +384,15 @@ When the maintainer approves a split:
    - `kept[]`: notes of the Topic that the plan left out. They keep the old
      Topic; report them.
    - `unchanged[]`: notes that already had this outcome.
+   - `notEdited[]`: notes whose `tags` the command cannot edit safely
+     (`tags-not-editable`). They are untouched and keep the old Topic; report
+     them.
    - `newTopics[]`: Topics the vault did not have before.
    - `error: "plan-refused"` (exit code 2): nothing changed. `problems[]` uses
      the names of Filing step 5, plus `not-found` (no note at that path) and
      `not-in-topic` (the note does not carry the split Topic).
 5. **Report** the notes per new Topic, the newly created Topics and the notes
    that kept the old Topic.
-
-### The Base for filed notes
-
-After applying the plan (step 5), run
-`node scripts/organize.mjs base --vault "<vault>"`, with the same `--inbox` /
-`--filed` as the other commands. It creates an Obsidian Base at the vault root,
-named after the folder for filed notes (`Articles.base`), with two views: all
-filed notes, newest first, with title, Topics, author, source and creation date,
-and the notes still in the Inbox. `--dry-run` previews it and creates nothing.
-
-The Base is created once. `created: false` means it already exists and was left
-untouched. From then on it is **the maintainer's to edit**: never overwrite,
-regenerate or delete it, also when its content differs from what the command
-would write. Mention it in the summary only when `created` is `true`.
 
 ## Migration
 
@@ -396,7 +414,7 @@ bootstrap, the import and the teardown. Both commands take `--vault`, plus
      may share one Topic, and a folder may become a Subtopic.
    - **File individually**: the folder names a verdict, an author or a form
      (`GoodStuff`, `News`, `Papers`), or mixes subjects. Its notes go to the
-     Inbox without a Topic.
+     Inbox without a Topic; a Topic tag such a note already carries is removed.
 3. **Get the maintainer's approval.** Show the mapping as a table (folder, note
    count, treatment, Topic) and change it until the maintainer approves it.
    Nothing moves before that.
@@ -409,9 +427,10 @@ bootstrap, the import and the teardown. Both commands take `--vault`, plus
 5. **Dry-run, then apply.**
    `node scripts/organize.mjs migrate --vault "<vault>" --mapping <mapping.json> --dry-run`
    prints every move and tag and changes nothing. Summarize it (notes per
-   treatment, `collisions`, `keptFolders`), then run it again without
-   `--dry-run`. The notes are not re-read: an inherit note gets the Topic added
-   to its `tags` and moves to the flat folder; images stay where they are.
+   treatment, `collisions`, `notEdited`, `keptFolders`), then run it again
+   without `--dry-run`. The notes are not re-read: an inherit note gets the
+   Topic added to its `tags`, unless it already carries that Topic or one of its
+   Subtopics, and moves to the flat folder; images stay where they are.
    - `error: "mapping-refused"` (exit code 2): nothing changed. `problems[]`
      names each folder at fault: `not-mapped` (the mapping omits it),
      `no-such-folder`, `no-treatment`, `two-treatments`, `listed-twice`,
@@ -419,8 +438,12 @@ bootstrap, the import and the teardown. Both commands take `--vault`, plus
      `not-kebab-case`, `too-deep`). Fix the mapping and apply it again.
    - `inherited[]` and `toInbox[]`: the moved notes, each with `from` and `to`.
    - `collisions[]`: a note whose name is already taken in the flat folder or
-     the Inbox, or whose move failed. It stayed in its folder, untouched. Report
-     it; do not rename or overwrite anything yourself.
+     the Inbox (`existing` is the note that holds it), or whose move failed. It
+     stayed in its folder, untouched. Report it; do not rename or overwrite
+     anything yourself.
+   - `notEdited[]`: a note whose `tags` would have to change but cannot be
+     edited safely (`tags-not-editable`). It stayed in its folder, untouched.
+     Report it so the maintainer can tidy its frontmatter by hand.
    - `removedFolders[]` and `keptFolders[]`: only an empty folder is removed. A
      kept folder lists what it still holds (`remaining`), such as a collision or
      a file that is not a note.
@@ -429,8 +452,10 @@ bootstrap, the import and the teardown. Both commands take `--vault`, plus
      as `alreadyRemoved[]`; the command remembers them in
      `.migration-state.json` in the Inbox.
 6. **File the Inbox.** Run Filing (above) for the notes that were moved there.
+   Run it also when every folder was inherited and the Inbox is empty: its Base
+   and Taxonomy review steps are still due.
 7. **Summarize**: notes per Topic, notes sent to the Inbox, folders removed, and
-   every collision and kept folder with its reason.
+   every collision, note that was not edited and kept folder with its reason.
 
 ## Report statuses
 
