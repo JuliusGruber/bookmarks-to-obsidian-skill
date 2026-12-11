@@ -245,6 +245,71 @@ when the config sets them, and print one JSON object.
    - **newly created Topics**, called out separately (`newTopics[]`);
    - the notes left in the Inbox, each with the reason: too thin to judge, or a
      name collision.
+7. **Review the Taxonomy** and offer Reorganization suggestions (see below).
+   Do this after every Filing run.
+
+## Reorganization suggestions
+
+After Filing, look at the Taxonomy as a whole and offer zero or more changes to
+it. A suggestion is one of four kinds, and each is one tag rewrite:
+
+| kind | what it does | rewrite |
+|---|---|---|
+| `merge` | two Topics become one | `topic/looping` → `topic/agent-loops` |
+| `rename` | a Topic gets a better name | `topic/mcp` → `topic/model-context-protocol` |
+| `nest` | a Topic becomes a Subtopic of another | `topic/apps` → `topic/mcp/apps` |
+| `lift` | a Subtopic becomes a top-level Topic | `topic/agents/evals` → `topic/evals` |
+
+**Nothing changes without the maintainer's approval**, and each suggestion is
+approved or declined on its own.
+
+1. **Get the facts.** Run `taxonomy` again (Filing changed the counts) and
+   `node scripts/organize.mjs declined --vault "<vault>"`, which lists the
+   suggestions declined earlier: `declined[]` with `kind`, `topics[]` (`topic`,
+   `count` when it was declined, `countNow`) and `declinedAt`.
+2. **Look for candidates.** Guidelines, not hard limits:
+   - a Topic with **fewer than 3 notes** is a candidate for a merge into a
+     neighbouring Topic, or for nesting under a broader one;
+   - **near-duplicates** (`looping` and `agent-loops`, singular and plural, an
+     abbreviation and its long form) are a candidate for a merge or a nesting;
+   - a misspelled or unclear name is a candidate for a rename;
+   - a Subtopic that has outgrown or no longer fits its parent is a candidate
+     for a lift.
+   A small Topic that stands on its own is fine. **"Nothing to suggest" is a
+   normal outcome**: say so in one line and stop; do not invent a change.
+3. **Skip what was declined.** Drop a candidate whose kind and Topics match an
+   entry in `declined[]`, unless the counts have changed markedly since (as a
+   rule of thumb a `countNow` at least double the `count`, or a Topic declined at
+   5 notes that now has 40). When you bring one back, say that it was declined
+   before and what has changed.
+4. **Preview each remaining suggestion** to learn which notes it affects:
+   `node scripts/organize.mjs rewrite --vault "<vault>" --from <topic> --to <topic> --dry-run`.
+   `changed[]` lists each affected note (`file`, `title`, its Topics `before`
+   and `after`). Subtopics of `--from` move along with it.
+   - `error: "rewrite-refused"` (exit code 2): the suggestion cannot be applied
+     as it stands; `problems[]` says why (`not-kebab-case`, `wrong-prefix`,
+     `too-deep` when a carried Subtopic would land on a third level,
+     `same-topic`, `target-inside-source`). Change it or drop it.
+5. **Present the suggestions**, numbered, each with its kind, the rewrite, the
+   reason and the affected notes by title (for a long list the count and a few
+   titles). Ask the maintainer to approve or decline each one separately.
+6. **Apply each approved suggestion**, one at a time, with the same command
+   without `--dry-run`. It rewrites the tag on every note that carries it, in
+   the Inbox and among the filed notes; a note that already has the target keeps
+   it once, and nothing else in a note changes. Running it twice is safe. After
+   an approved suggestion, preview the later ones again if they involve the same
+   Topics.
+7. **Record each declined suggestion**:
+   `node scripts/organize.mjs decline --vault "<vault>" --kind <merge|rename|nest|lift> --topics "<from>,<to>"`.
+   Give the Topics in the order of the rewrite. The command stores the kind, the
+   Topics and their note counts as of now in `.declined-suggestions.json`, next
+   to the import manifest in the Inbox. A suggestion the maintainer did not
+   answer is neither applied nor recorded.
+8. **Report** what was applied (kind, rewrite, number of notes) and what was
+   declined.
+
+`rewrite`, `declined` and `decline` take `--vault`, and `--inbox` when the
+config sets it, like the Filing commands.
 
 ## Report statuses
 
