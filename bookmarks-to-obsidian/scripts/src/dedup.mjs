@@ -50,7 +50,7 @@ export function normalizeUrl(raw) {
   return `${u.protocol}//${u.host}${path}${search ? `?${search}` : ''}`;
 }
 
-const SKIP_DIRS = new Set(['.git', '.obsidian', 'node_modules', '.trash']);
+export const SKIP_DIRS = new Set(['.git', '.obsidian', 'node_modules', '.trash']);
 
 /**
  * Walk every .md in the vault. Always collect normalized `source:` URLs. When
