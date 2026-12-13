@@ -11,6 +11,10 @@ vault, and keeps those notes labelled by subject as the collection grows.
 The vault folder where a freshly imported note lands before it has been filed.
 _Avoid_: Clippings (that is only the folder's default name)
 
+**Dedicated Chrome**:
+The separate Chrome window, signed in to the maintainer's Google account with bookmark sync on, that the skill starts to read bookmarks and render articles, and closes when it is done. It shares nothing with the everyday browser.
+_Avoid_: Stack, gateway, debugging Chrome
+
 ### Organizing
 
 **Topic**:
