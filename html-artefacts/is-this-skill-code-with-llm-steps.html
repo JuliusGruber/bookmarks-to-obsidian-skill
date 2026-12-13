@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is this skill code with LLM steps?</title>
+<meta name="claude:search" content="An explainer that tests the bookmarks-to-obsidian skill against the workflow pattern of code with non-deterministic LLM steps. It gives a verdict on three criteria, shows every step of a run with who does the work and who picks the next step, and lets you switch between the skill as built and the same pipeline run by a program. It also lists the guards the skill puts around its judgement steps. It also covers a third option, a Claude workflow script that orchestrates subagents. A single scrolling page with tables, a three-way toggle and code samples.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one reading column, with wider figures. Colour encodes who acts:
+   code (teal), LLM (plum), you (ochre). Same key as the Filing explainer. */
+:root {
+  --bg: #f2f5f1;
+  --surface: #ffffff;
+  --ink: #1a2928;
+  --muted: #586b68;
+  --line: #d3dcd7;
+  --script: #0d6a61;
+  --script-soft: #dcefeb;
+  --claude: #7b3468;
+  --claude-soft: #f3e2ee;
+  --you: #8a5a00;
+  --you-soft: #f6ead0;
+  --bad: #a3302a;
+  --bad-soft: #f8e1de;
+  --code-bg: #e9eeea;
+  --font-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #121a19; --surface: #1a2524; --ink: #e4ece9; --muted: #9bb0ab; --line: #2f3f3c;
+    --script: #5fc9bb; --script-soft: #17332f;
+    --claude: #e19ccd; --claude-soft: #3a2033;
+    --you: #e3b65a; --you-soft: #3a2e14;
+    --bad: #f08f87; --bad-soft: #40201d;
+    --code-bg: #212e2c;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121a19; --surface: #1a2524; --ink: #e4ece9; --muted: #9bb0ab; --line: #2f3f3c;
+  --script: #5fc9bb; --script-soft: #17332f;
+  --claude: #e19ccd; --claude-soft: #3a2033;
+  --you: #e3b65a; --you-soft: #3a2e14;
+  --bad: #f08f87; --bad-soft: #40201d;
+  --code-bg: #212e2c;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 17px/1.6 var(--font-body); }
+main { max-width: 920px; margin: 0 auto; padding: 48px 20px 80px; display: flex; flex-direction: column; gap: 56px; }
+section, header { display: flex; flex-direction: column; gap: 18px; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: clamp(2rem, 5vw, 2.9rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.08rem; font-weight: 500; }
+p, ul, ol { margin: 0; max-width: 66ch; }
+ul, ol { padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+.lede { font-size: 1.15rem; }
+.muted { color: var(--muted); }
+.small { font-size: 0.88rem; }
+code, pre, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+pre { margin: 0; background: var(--code-bg); padding: 14px 16px; border-radius: 8px; overflow-x: auto; line-height: 1.5; font-size: 0.82rem; }
+pre code { background: none; padding: 0; font-size: 1em; }
+.llm { color: var(--claude); font-weight: 500; }
+
+.who { display: inline-block; font: 600 0.72rem/1 var(--font-body); letter-spacing: 0.04em; text-transform: uppercase; padding: 5px 8px; border-radius: 4px; white-space: nowrap; }
+.who.script { background: var(--script-soft); color: var(--script); }
+.who.claude { background: var(--claude-soft); color: var(--claude); }
+.who.you { background: var(--you-soft); color: var(--you); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 0.9rem; color: var(--muted); }
+.legend .item { display: inline-flex; gap: 8px; align-items: center; }
+
+.answer { background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--claude); border-radius: 8px; padding: 20px 22px; display: flex; flex-direction: column; gap: 10px; }
+
+.criteria { list-style: none; padding: 0; max-width: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
+.criteria li { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.mark { align-self: flex-start; font: 700 0.8rem var(--font-body); letter-spacing: 0.04em; text-transform: uppercase; padding: 4px 9px; border-radius: 4px; }
+.mark.yes { background: var(--script-soft); color: var(--script); }
+.mark.no { background: var(--bad-soft); color: var(--bad); }
+.criteria p { font-size: 0.93rem; color: var(--muted); }
+
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px; }
+.two > * { min-width: 0; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+.card.script { border-top: 4px solid var(--script); }
+.card.claude { border-top: 4px solid var(--claude); }
+.card.wf { border-top: 4px solid var(--you); }
+.orch.wf { background: var(--you-soft); }
+.card p, .card li { font-size: 0.95rem; }
+.example-tag { align-self: flex-start; font-size: 0.75rem; color: var(--muted); border: 1px dashed var(--line); border-radius: 4px; padding: 2px 7px; }
+
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; min-width: 620px; }
+th, td { text-align: left; vertical-align: top; padding: 11px 14px; border-top: 1px solid var(--line); }
+thead th { border-top: 0; font-weight: 600; color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+td.n { font: 700 0.95rem var(--font-display); color: var(--muted); font-variant-numeric: tabular-nums; }
+tr.judge td { background: var(--claude-soft); }
+td .sub { display: block; color: var(--muted); font-size: 0.85rem; margin-top: 3px; }
+
+.toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; align-self: flex-start; background: var(--surface); flex-wrap: wrap; }
+.toggle button { font: 500 0.92rem var(--font-body); color: var(--ink); background: transparent; border: 0; padding: 10px 16px; cursor: pointer; }
+.toggle button[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: 600; }
+:focus-visible { outline: 3px solid var(--claude); outline-offset: 2px; }
+.orch { border-radius: 8px; padding: 14px 18px; display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); }
+.orch.claude { background: var(--claude-soft); }
+.orch.script { background: var(--script-soft); }
+.orch strong { font-family: var(--font-display); font-size: 1.05rem; }
+.orch span { font-size: 0.93rem; }
+.tally { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 0.92rem; color: var(--muted); }
+.tally b { color: var(--ink); font-variant-numeric: tabular-nums; }
+footer { color: var(--muted); font-size: 0.88rem; border-top: 1px solid var(--line); padding-top: 18px; }
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <p class="muted small mono">bookmarks-to-obsidian</p>
+  <h1>Is this skill code with LLM steps?</h1>
+  <p class="lede">The pattern in question: a program runs a fixed sequence of steps, most of them ordinary deterministic code, and at a few marked points it calls a language model for a judgement. The program stays in charge from start to finish.</p>
+  <div class="answer">
+    <h3>Verdict: the same shape, with the control reversed</h3>
+    <p>The skill has the fixed sequence and it has the split between deterministic steps and judgement steps. It does not have a program in charge. No script in the repo calls a model. Claude reads <code>SKILL.md</code>, runs the steps in the written order, and calls the scripts as tools.</p>
+    <p>So it is an <strong>LLM with deterministic code steps</strong>, following a written procedure. The usual pattern is code with LLM steps. The work is divided the same way in both; what differs is who decides what happens next.</p>
+    <p>A <strong>Claude workflow</strong> is a third way to build it and sits between the two: a script holds the control flow, as in the usual pattern, but every step it starts is a Claude subagent. This page compares all three.</p>
+  </div>
+  <div class="legend" aria-label="Colour key">
+    <span>Who acts:</span>
+    <span class="item"><span class="who script">Code</span> same input, same output</span>
+    <span class="item"><span class="who claude">LLM</span> judgement, can vary between runs</span>
+    <span class="item"><span class="who you">You</span> a human choice</span>
+  </div>
+</header>
+
+<section>
+  <h2>The pattern, criterion by criterion</h2>
+  <ul class="criteria">
+    <li><span class="mark yes">Met</span><h3>The path is fixed in advance</h3><p>The model does not invent its own plan. <code>SKILL.md</code> numbers the steps: nine for a run, eight for Filing, eight for Reorganization suggestions. Branches are written out too, such as the five <code>status</code> values of the bootstrap.</p></li>
+    <li><span class="mark yes">Met</span><h3>Judgement is isolated in a few steps</h3><p>Rendering, extraction, duplicate detection, tag editing and file moves are all code. The model judges in three places: which Topics a note gets, which changes to the Taxonomy to suggest, and how to map old folders in a Migration.</p></li>
+    <li><span class="mark no">Not met</span><h3>Code owns the control flow and calls the model</h3><p>There is no runner. The scripts contain no model client and no API key. <code>filing.mjs</code> states that the scripts "decide nothing and call no model". The order of steps exists only as prose that Claude follows.</p></li>
+  </ul>
+</section>
+
+<section>
+  <h2>One run, seen three ways</h2>
+  <p>The table lists every step of a run. Switch the view to see the same pipeline under the code-with-LLM-steps pattern, or as a Claude workflow. The work in each row barely changes. The column that changes is the last one.</p>
+  <div class="toggle" role="group" aria-label="View">
+    <button type="button" id="view-built" aria-pressed="true">As built</button>
+    <button type="button" id="view-alt" aria-pressed="false">As code with LLM steps (hypothetical)</button>
+    <button type="button" id="view-wf" aria-pressed="false">As a Claude workflow (hypothetical)</button>
+  </div>
+  <div class="orch claude" id="orch" role="status" aria-live="polite"></div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th></th><th>Step</th><th>Work done by</th><th>What picks the next step</th></tr></thead>
+      <tbody id="steps"></tbody>
+    </table>
+  </div>
+  <div class="tally" id="tally"></div>
+  <p class="muted small">Shaded rows are the judgement steps. The import step is deterministic code, but its input is the live web, so two runs can still differ when a page changes or a host rate-limits.</p>
+</section>
+
+<section>
+  <h2>How the three options differ in practice</h2>
+  <div class="two">
+    <div class="card claude">
+      <h3>As built: the LLM runs the procedure</h3>
+      <ul>
+        <li><strong>The conversation comes for free.</strong> Keep or skip, the cap on the walk and every approval happen in chat, with no interface to build.</li>
+        <li><strong>No model plumbing.</strong> No API key, no client library, no prompt templates in code, no parsing of model output.</li>
+        <li><strong>Rules change by editing prose.</strong> A new labelling rule is one line in <code>SKILL.md</code>.</li>
+        <li><strong>Surprises get handled.</strong> An unexpected error from a script is read and explained, where a program would need a branch written for it.</li>
+      </ul>
+      <p class="muted small">What it costs:</p>
+      <ul>
+        <li><strong>Step order is not enforced.</strong> Nothing in code stops a run that skips Filing or forgets the teardown. The procedure holds because Claude follows it.</li>
+        <li><strong>Even the plain branching is read from prose.</strong> "If <code>status</code> is <code>not-synced</code>, do this" is executed by a model, where an <code>if</code> statement would always take the same branch.</li>
+        <li><strong>It needs an agent session.</strong> It cannot run from a scheduler as a plain Node program.</li>
+        <li><strong>The orchestration has no unit tests.</strong> <code>npm test</code> covers the scripts. Whether a run follows <code>SKILL.md</code> is not something a test asserts.</li>
+      </ul>
+    </div>
+    <div class="card script">
+      <h3>Code with LLM steps: a program runs the procedure</h3>
+      <ul>
+        <li><strong>The order is guaranteed.</strong> Filing always follows the import and the teardown sits in a <code>finally</code> block.</li>
+        <li><strong>It runs unattended.</strong> A scheduler can start it and the judgement steps become API calls.</li>
+        <li><strong>The model sees less.</strong> Each call gets only the digest and the Taxonomy, with the output forced into a schema.</li>
+        <li><strong>The whole flow is testable</strong> with a stubbed model.</li>
+      </ul>
+      <p class="muted small">What it costs:</p>
+      <ul>
+        <li><strong>The human steps need an interface.</strong> The keep-or-skip walk and the approvals would need a prompt loop or a small UI.</li>
+        <li><strong>An API key and a model client</strong> join the dependencies of a skill that today has neither.</li>
+        <li><strong>Every surprise needs its own branch.</strong> What the program has no case for, it fails on.</li>
+        <li><strong>The labelling rules move into a prompt string</strong> inside the code, and <code>SKILL.md</code> shrinks to "run this program".</li>
+      </ul>
+    </div>
+    <div class="card wf">
+      <h3>Claude workflow: a script runs the agents</h3>
+      <ul>
+        <li><strong>The control flow is code.</strong> Loops, conditions and the retry after a refused plan are JavaScript, so they run the same way every time.</li>
+        <li><strong>No model plumbing either.</strong> The script runs inside Claude Code. <code>agent()</code> starts a subagent that has the session's tools, with no API key or client library.</li>
+        <li><strong>Output is forced into a schema.</strong> <code>agent(prompt, { schema })</code> returns a validated object, so the Filing plan needs no parsing.</li>
+        <li><strong>It fans out.</strong> Batches of notes can be judged in parallel, up to 16 agents at a time, and a second agent can check the rules about meaning. That is the one guard the skill lacks today.</li>
+        <li><strong>A stopped run resumes.</strong> Agent calls that finished come back from a cache.</li>
+      </ul>
+      <p class="muted small">What it costs:</p>
+      <ul>
+        <li><strong>It cannot ask you anything.</strong> A workflow runs in the background. The keep-or-skip walk and the approvals must happen in the main session, before and after it.</li>
+        <li><strong>The script cannot run commands or read files.</strong> Even <code>organize.mjs taxonomy</code> needs a subagent to run it and hand the JSON back, so the deterministic steps cost tokens and pass through a model.</li>
+        <li><strong>Parallel judges do not see each other.</strong> Two agents can invent two names for the same new Topic. A merge step has to reconcile them before the plan is applied.</li>
+        <li><strong>It uses more tokens than one session.</strong> For an Inbox of a few notes there is nothing to gain. It pays off on a large batch, such as a Migration with hundreds of notes to file individually or the split of a big Topic.</li>
+        <li><strong>It starts only on your explicit request</strong> and only in Claude Code.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>How the skill guards its judgement steps</h2>
+  <p>Whichever side holds the control, the hard part of this pattern is the same: a step whose output can vary must not be able to damage anything. The skill handles this in code, and these guards would carry over unchanged to a code-run version.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Guard</th><th>How the skill does it</th><th>Where</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Facts in, plan out</strong></td><td>The model never edits a note. It receives JSON reports and returns one JSON plan: <code>{ "notes": [ { "file", "topics" } ] }</code>. All writing is done by code.</td><td><code>organize.mjs</code></td></tr>
+        <tr><td><strong>Check everything, then act</strong></td><td>The whole plan is checked before any file is touched. One malformed Topic gives <code>plan-refused</code> and nothing changes.</td><td><code>applyFilingPlan</code></td></tr>
+        <tr><td><strong>Errors the model can act on</strong></td><td>A refusal names each note and the problem (<code>too-deep</code>, <code>parent-of-subtopic</code>, <code>not-in-inbox</code>), so the model can fix the plan and apply it again. The code acts as a strict reviewer of the model's output.</td><td><code>planProblems</code></td></tr>
+        <tr><td><strong>Safe to repeat</strong></td><td>A plan applied twice files nothing twice (<code>alreadyFiled</code>). A rewrite run twice changes nothing the second time.</td><td><code>filing.mjs</code>, <code>reorganize.mjs</code></td></tr>
+        <tr><td><strong>Preview before change</strong></td><td><code>--dry-run</code> returns the same output and writes nothing.</td><td><code>file</code>, <code>rewrite</code>, <code>migrate</code></td></tr>
+        <tr><td><strong>Refuse instead of guess</strong></td><td>A note whose <code>tags</code> have an unusual shape is left untouched and reported as <code>tags-not-editable</code>. A name collision is reported, never resolved by overwriting.</td><td><code>note-frontmatter.mjs</code></td></tr>
+        <tr><td><strong>A human gate on structural change</strong></td><td>Adding a tag to a note happens without asking. Changing the Taxonomy itself needs your approval, one suggestion at a time.</td><td><code>SKILL.md</code></td></tr>
+        <tr><td><strong>State lives in files, not in the model</strong></td><td>The Taxonomy is re-read from the vault on every run. Declined bookmarks and declined suggestions are stored in JSON files in the Inbox.</td><td><code>taxonomyReport</code>, <code>readDeclined</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>One guard is missing by design. The rules about meaning (prefer an existing Topic, one to three per note, subject only) are checked by nothing. Code can check form; only a second judgement could check meaning.</p>
+</section>
+
+<section>
+  <h2>How far the skill is from the other two</h2>
+  <p>Not far from either. For a program, the functions behind the commands are already exported and take plain data, so a runner could call them directly. Only the orchestrator would be new.</p>
+  <div class="card">
+    <span class="example-tag">Hypothetical sketch, not in the repo</span>
+<pre><code>import { taxonomyReport, inboxDigest, applyFilingPlan } from './src/filing.mjs';
+
+const taxonomy = await taxonomyReport(vault);        // code
+const digest   = await inboxDigest(vault);           // code
+
+<span class="llm">let plan = await askModel({                          // LLM step
+  rules: FILING_RULES, input: { taxonomy, digest }, schema: PLAN_SCHEMA,
+});</span>
+
+let result = await applyFilingPlan(vault, plan);     // code
+for (let i = 0; result.error === 'plan-refused' &amp;&amp; i &lt; 2; i += 1) {
+<span class="llm">  plan = await askModel({ rules: FILING_RULES,     // LLM step, with feedback
+    input: { taxonomy, digest, plan, problems: result.problems }, schema: PLAN_SCHEMA });</span>
+  result = await applyFilingPlan(vault, plan);
+}</code></pre>
+    <p class="muted small"><code>taxonomyReport</code>, <code>inboxDigest</code> and <code>applyFilingPlan</code> exist in <code>filing.mjs</code> today. <code>askModel</code>, <code>FILING_RULES</code> and <code>PLAN_SCHEMA</code> are invented for this sketch.</p>
+  </div>
+  <p>For a Claude workflow, the commands stay as they are and subagents run them. The script below judges the notes in parallel batches, merges the drafts so that new Topics get one name each, and repeats the apply step when the plan is refused.</p>
+  <div class="card">
+    <span class="example-tag">Hypothetical sketch, not in the repo and not run</span>
+<pre><code>export const meta = {
+  name: 'file-inbox',
+  description: 'Give every Inbox note its Topics and file it',
+  phases: [{ title: 'Facts' }, { title: 'Decide' }, { title: 'Apply' }],
+}
+
+phase('Facts')                                       // code, run by a subagent
+const facts = await agent(
+  `Run "node scripts/organize.mjs taxonomy" and "… digest" for the vault
+   ${args.vault}. Return both JSON outputs unchanged.`,
+  { schema: FACTS_SCHEMA, effort: 'low' })
+
+phase('Decide')
+<span class="llm">const drafts = (await parallel(                      // LLM step, in parallel
+  chunk(facts.digest.notes, 10).map((notes) =&gt; () =&gt;
+    agent(`${FILING_RULES}\nTaxonomy: ${JSON.stringify(facts.taxonomy)}
+           \nNotes: ${JSON.stringify(notes)}`, { schema: PLAN_SCHEMA }))
+)).filter(Boolean)
+
+let plan = await agent(                              // LLM step: one name per new Topic
+  `Merge these Filing plans. Where two new Topics name the same subject,
+   keep one name. ${JSON.stringify(drafts)}`, { schema: PLAN_SCHEMA })</span>
+
+phase('Apply')
+let result
+for (let i = 0; i &lt; 3; i += 1) {                     // the loop is plain code
+  result = await agent(                              // code, run by a subagent
+    `Save this plan to a temporary file outside the vault, run
+     "node scripts/organize.mjs file --plan &lt;file&gt;" and return the JSON
+     output unchanged. Plan: ${JSON.stringify(plan)}`,
+    { schema: RESULT_SCHEMA, effort: 'low' })
+  if (result.error !== 'plan-refused') break
+<span class="llm">  plan = await agent(                                // LLM step, with feedback
+    `Fix this Filing plan. ${FILING_RULES}\nPlan: ${JSON.stringify(plan)}
+     \nProblems: ${JSON.stringify(result.problems)}`, { schema: PLAN_SCHEMA })</span>
+}
+return result</code></pre>
+    <p class="muted small"><code>agent</code>, <code>parallel</code>, <code>phase</code>, <code>args</code> and the <code>schema</code> and <code>effort</code> options are the workflow script API. <code>chunk</code>, <code>FILING_RULES</code> and the three schemas are left out for brevity.</p>
+  </div>
+  <p>Filing is the part that fits either conversion best, because it already runs without asking you anything. The import walk and the Reorganization suggestions depend on your answers, which is the main reason the skill is built around a conversation.</p>
+</section>
+
+<footer>The "as built" view describes <code>SKILL.md</code> and the scripts as they stand on <code>main</code>. The other two views and both code sketches are illustrations and do not exist in the repo.</footer>
+</main>
+
+<script>
+(function () {
+  // actor: script | claude | you.  next: what picks the following step.
+  var STEPS = [
+    { name: 'Start the Dedicated Chrome', judge: false,
+      built: { actor: 'script', work: 'bootstrap.mjs prints a JSON status', next: 'Claude reads the status and takes the matching branch in SKILL.md' },
+      alt:   { actor: 'script', work: 'The same bootstrap function', next: 'A switch statement on the status' } },
+    { name: 'List the new bookmarks', judge: false,
+      built: { actor: 'script', work: 'import.mjs --list: new, existing, declined', next: 'Claude, by step 3 and 4 of SKILL.md' },
+      alt:   { actor: 'script', work: 'The same classification', next: 'if (list.new.length === 0)' } },
+    { name: 'Keep or skip each bookmark', judge: false,
+      built: { actor: 'you', work: 'You answer one question per bookmark in chat', next: 'Claude collects the ids and goes on' },
+      alt:   { actor: 'you', work: 'A terminal prompt or a small page the program must provide', next: 'A loop over the list' } },
+    { name: 'Render, extract, dedupe, write notes', judge: false,
+      built: { actor: 'script', work: 'import.mjs --import-ids … writes notes to the Inbox', next: 'Claude, by step 7' },
+      alt:   { actor: 'script', work: 'The same import', next: 'The next line of the program' } },
+    { name: 'Summarize the import report', judge: false,
+      built: { actor: 'claude', work: 'Prose from the JSON report. Varies in wording, writes nothing', next: 'Claude, by step 8' },
+      alt:   { actor: 'script', work: 'A fixed text template filled from the report', next: 'The next line of the program' } },
+    { name: 'Report the Taxonomy and digest the Inbox', judge: false,
+      built: { actor: 'script', work: 'organize.mjs taxonomy and digest', next: 'Claude, by Filing step 3' },
+      alt:   { actor: 'script', work: 'taxonomyReport() and inboxDigest()', next: 'The next line of the program' } },
+    { name: 'Decide the Topics of each note, write the plan', judge: true,
+      built: { actor: 'claude', work: 'Judgement by the seven rules. Output: a JSON plan', next: 'Claude, by Filing step 5' },
+      alt:   { actor: 'claude', work: 'One model call with the rules as prompt and the plan as schema', next: 'The next line of the program' } },
+    { name: 'Check the plan and apply it', judge: false,
+      built: { actor: 'script', work: 'organize.mjs file --plan: refuse the whole plan or tag and move', next: 'Claude fixes a refused plan and applies it again' },
+      alt:   { actor: 'script', work: 'applyFilingPlan()', next: 'A retry loop that sends the problems back to the model' } },
+    { name: 'Create the Base', judge: false,
+      built: { actor: 'script', work: 'organize.mjs base, created once', next: 'Claude, by Filing step 7 and 8' },
+      alt:   { actor: 'script', work: 'The same function', next: 'The next line of the program' } },
+    { name: 'Look for Taxonomy changes to suggest', judge: true,
+      built: { actor: 'claude', work: 'Judgement by guidelines (fewer than 3 notes, past about 25), minus what was declined', next: 'Claude previews each with rewrite --dry-run' },
+      alt:   { actor: 'claude', work: 'One model call that returns a list of suggestions', next: 'A loop that dry-runs each suggestion' } },
+    { name: 'Approve or decline each suggestion', judge: false,
+      built: { actor: 'you', work: 'You answer in chat', next: 'Claude applies or records each answer' },
+      alt:   { actor: 'you', work: 'A prompt the program must provide, or a queue you review later', next: 'if (approved)' } },
+    { name: 'Apply approved changes, record declined ones', judge: false,
+      built: { actor: 'script', work: 'organize.mjs rewrite and decline', next: 'Claude, by workflow step 9' },
+      alt:   { actor: 'script', work: 'rewriteTopic() and declineSuggestion()', next: 'The next line of the program' } },
+    { name: 'Close the Dedicated Chrome', judge: false,
+      built: { actor: 'script', work: 'teardown.mjs', next: 'End of run' },
+      alt:   { actor: 'script', work: 'The same teardown, in a finally block', next: 'End of run' } }
+  ];
+  // The same 13 steps as a Claude workflow. The human steps stay in the main
+  // session, before and after the workflow run.
+  var MAIN = 'Main session: ';
+  var WFS = 'Workflow script: ';
+  var WF = [
+    { actor: 'script', work: 'bootstrap.mjs, run by Claude in the main session', next: MAIN + 'Claude, by SKILL.md. The workflow has not started' },
+    { actor: 'script', work: 'import.mjs --list, run in the main session', next: MAIN + 'Claude, by SKILL.md' },
+    { actor: 'you', work: 'You answer in chat. A workflow cannot ask questions', next: MAIN + 'Claude starts the workflow and passes the ids as args' },
+    { actor: 'script', work: 'A subagent runs import.mjs and returns the report', next: WFS + 'the next line' },
+    { actor: 'claude', work: 'The script returns the report. Claude words the summary after the run', next: WFS + 'the next line' },
+    { actor: 'script', work: 'A subagent runs taxonomy and digest and returns the JSON', next: WFS + 'the next line' },
+    { actor: 'claude', work: 'Subagents judge batches of notes in parallel, each returning a plan by schema. One more merges the plans', next: WFS + 'the next line' },
+    { actor: 'script', work: 'A subagent saves the plan and runs organize.mjs file --plan', next: WFS + 'a retry loop that sends the problems to a fixing agent' },
+    { actor: 'script', work: 'A subagent runs organize.mjs base', next: WFS + 'the next line' },
+    { actor: 'claude', work: 'A subagent returns a list of suggestions by schema, each with its dry-run preview', next: WFS + 'returns the list. The workflow ends here' },
+    { actor: 'you', work: 'You answer in chat, after the workflow has returned', next: MAIN + 'Claude applies or records each answer' },
+    { actor: 'script', work: 'organize.mjs rewrite and decline, run in the main session', next: MAIN + 'Claude, by SKILL.md' },
+    { actor: 'script', work: 'teardown.mjs. Could move into the workflow, right after the import, since Filing needs no Chrome', next: 'End of run' }
+  ];
+  STEPS.forEach(function (s, i) { s.wf = WF[i]; });
+
+  var LABEL = { script: 'Code', claude: 'LLM', you: 'You' };
+  var ORCH = {
+    built: { cls: 'claude', title: 'In charge: Claude, reading SKILL.md',
+      text: 'The procedure is prose. Claude holds the position in it, runs each command and reads each result.' },
+    alt: { cls: 'script', title: 'In charge: a Node program',
+      text: 'The procedure is code. The model is called twice, sees only what it is handed and returns structured data.' },
+    wf: { cls: 'wf', title: 'In charge: Claude in the main session for steps 1 to 3 and 11 to 13, a workflow script for steps 4 to 10',
+      text: 'The script holds the order, the loops and the retry. It cannot run commands or read files itself, so every step it starts is a subagent, including the ones that only run a script.' }
+  };
+
+  var body = document.getElementById('steps');
+  var orch = document.getElementById('orch');
+  var tally = document.getElementById('tally');
+  var btnBuilt = document.getElementById('view-built');
+  var btnAlt = document.getElementById('view-alt');
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function render(view) {
+    body.textContent = '';
+    var counts = { script: 0, claude: 0, you: 0 };
+    STEPS.forEach(function (s, i) {
+      var v = s[view];
+      counts[v.actor] += 1;
+      var tr = el('tr', s.judge ? 'judge' : '');
+      tr.appendChild(el('td', 'n', String(i + 1)));
+      tr.appendChild(el('td', '', s.name));
+      var who = el('td');
+      who.appendChild(el('span', 'who ' + v.actor, LABEL[v.actor]));
+      who.appendChild(el('span', 'sub', v.work));
+      tr.appendChild(who);
+      tr.appendChild(el('td', '', v.next));
+      body.appendChild(tr);
+    });
+    var o = ORCH[view];
+    orch.className = 'orch ' + o.cls;
+    orch.textContent = '';
+    orch.appendChild(el('strong', '', o.title));
+    orch.appendChild(el('span', '', o.text));
+
+    tally.textContent = '';
+    [['script', 'steps done by code'], ['claude', 'done by the LLM'], ['you', 'done by you']].forEach(function (p) {
+      var span = el('span');
+      span.appendChild(el('b', '', String(counts[p[0]])));
+      span.appendChild(document.createTextNode(' ' + p[1]));
+      tally.appendChild(span);
+    });
+    btnBuilt.setAttribute('aria-pressed', String(view === 'built'));
+    btnAlt.setAttribute('aria-pressed', String(view === 'alt'));
+    btnWf.setAttribute('aria-pressed', String(view === 'wf'));
+  }
+  var btnWf = document.getElementById('view-wf');
+  btnWf.addEventListener('click', function () { render('wf'); });
+
+  btnBuilt.addEventListener('click', function () { render('built'); });
+  btnAlt.addEventListener('click', function () { render('alt'); });
+  render('built');
+})();
+</script>
+</body>
+</html>
