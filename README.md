@@ -3,9 +3,9 @@
 A self-contained Claude Code skill that imports your Chrome bookmarks into an
 Obsidian vault as clean, Web-Clipper-quality markdown notes — full article text
 and images included. You ask Claude in plain language ("import my AI bookmarks")
-and the skill handles the rest, including **starting its own dependency stack**
-(a local bookmark gateway plus a dedicated Chrome) the first time you use it,
-after a single consent prompt. No manual setup scripts.
+and the skill handles the rest, including **starting its own dedicated Chrome**
+the first time you use it, after a single consent prompt. No manual setup
+scripts, and nothing else to install.
 
 The skill is the **[`bookmarks-to-obsidian/`](./bookmarks-to-obsidian)** folder —
 that's the copy-pastable unit you drop into your Claude skills directory.
@@ -14,35 +14,15 @@ Everything else in this repo is scaffolding that never ships: this README,
 
 ## Requirements
 
-The skill brings its own stack up, but four things must exist first. It detects
-each one and tells you what's missing:
+The skill needs nothing outside its own folder except these three things. It
+detects each one and tells you what's missing:
 
 - **Node 20+** — to run the skill.
-- **A built checkout of the gateway** — the gateway is a small Node program the
-  skill starts for you. Clone and build it once, then tell the skill where it is
-  (see [Gateway setup](#gateway-setup)). No Docker involved.
 - **Chrome or Chromium, installed** — the skill opens a *dedicated, isolated*
   Chrome window it controls, separate from your everyday browser. Set
   `CBG_CHROME` / `CHROME_PATH` if it lives in a non-standard location.
 - **A Google account** — you sign into it once in that dedicated window and turn
-  on bookmark sync, so the gateway can read your bookmarks.
-
-### Gateway setup
-
-```bash
-git clone https://github.com/JuliusGruber/chrome-bookmarks-gateway.git
-cd chrome-bookmarks-gateway
-npm ci && npm run build
-```
-
-Then, from the skill folder, point the skill at the built entry file:
-
-```bash
-node scripts/src/bootstrap/config.mjs --set gatewayEntry="/path/to/chrome-bookmarks-gateway/dist/index.js"
-```
-
-The skill needs that fork rather than the upstream project: the fork binds to
-`127.0.0.1` by default and refuses requests that come from a web page.
+  on bookmark sync, so the skill can read your bookmarks there.
 
 ## Install
 
@@ -76,9 +56,9 @@ Just ask Claude, in natural language:
 
 What happens on a first run:
 
-1. **Bootstrap.** Claude checks whether the gateway is up. If it isn't, it
-   explains that it will launch a dedicated Chrome and a local gateway process
-   (on loopback ports `3222` and `9222`), and **asks your permission once**. On yes, it brings the whole stack up automatically.
+1. **Bootstrap.** Claude explains that it will launch a dedicated Chrome window
+   with its own profile (reachable only on loopback port `9222`), and **asks
+   your permission once**. On yes, it starts that Chrome automatically.
 2. **Sign in (once).** A dedicated Chrome window opens. Sign into Google there and
    turn on **sync with bookmarks included**. This is the only manual step — the
    isolated profile remembers it for next time.
@@ -97,10 +77,12 @@ remembered.
 
 ### Running the importer directly (optional)
 
-Once the stack is up, you can drive the engine without Claude. From the skill
-folder:
+You can drive the engine without Claude. From the skill folder:
 
 ```bash
+# start the dedicated Chrome (needs the one-time consent, see Troubleshooting)
+node scripts/bootstrap.mjs
+
 # preview (renders, writes nothing)
 node scripts/import.mjs --vault "/path/to/Vault" --folder "Mobile Lesezeichen/AI" --dry-run --limit 10
 
@@ -109,6 +91,9 @@ node scripts/import.mjs --vault "/path/to/Vault" --folder "Mobile Lesezeichen/AI
 
 # every flag
 node scripts/import.mjs --help
+
+# close the dedicated Chrome when you are done
+node scripts/teardown.mjs
 ```
 
 `--folder` is the Chrome bookmark folder to import (use the full path if the name
@@ -133,8 +118,7 @@ node scripts/src/bootstrap/config.mjs --path                      # print the co
 ```
 
 Fields: `vault` (your Obsidian vault root), `folder` (bookmark folder to import),
-`inbox` (destination subfolder, default `Clippings`), `gatewayEntry` (path to the
-gateway's built `dist/index.js`), `chromeProfileDir` (profile folder of the
+`inbox` (destination subfolder, default `Clippings`), `chromeProfileDir` (profile folder of the
 dedicated Chrome; defaults to `chrome-profile` next to the config file), and
 `consentedAt` (stamped when you grant bootstrap permission).
 
@@ -144,12 +128,11 @@ If a run can't start, the bootstrap reports a status that tells you what to fix:
 
 | Status | What it means / what to do |
 | --- | --- |
-| `gateway-not-found` | No built gateway configured — follow [Gateway setup](#gateway-setup) and set `gatewayEntry`. |
 | `chrome-not-found` | No Chrome/Chromium found — install one, or set `CBG_CHROME` to its path. |
-| `not-synced` | The gateway is up but the dedicated Chrome isn't signed in — sign into Google and enable bookmark sync in that window. |
+| `not-synced` | The dedicated Chrome isn't signed in, or bookmark sync is off — sign into Google and enable bookmark sync in that window. |
 | `needs-consent` | Permission wasn't recorded yet — approve the one-time prompt, or run `node scripts/src/bootstrap/config.mjs --consent`. |
-| `down` | The stack didn't come up — check that ports `3222` and `9222` are free. |
-| `ready` | Everything's up — imports will run. |
+| `down` | The dedicated Chrome didn't start or couldn't be read — check that port `9222` is free. |
+| `ready` | The dedicated Chrome is up and synced — imports will run. `"settled": false` means bookmarks were still arriving, so the newest ones may be missing. |
 
 ## Development
 

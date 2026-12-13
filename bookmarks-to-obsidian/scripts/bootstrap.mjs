@@ -1,28 +1,23 @@
 #!/usr/bin/env node
-// Self-contained, cross-platform startup for the chrome-bookmarks-gateway stack:
+// Self-contained, cross-platform startup of the Dedicated Chrome:
 //   1. consent gate (refuse without recorded consent — safety belt)
-//   2. preflight: gateway build located? chrome located?
-//   3. dedicated debugging Chrome on :9222 (idempotent by probe)
-//   4. native gateway process on 127.0.0.1:3222 (idempotent by probe)
-//   5. poll GET /syncz and classify
+//   2. preflight: chrome located?
+//   3. Dedicated Chrome on :9222 (idempotent by probe)
+//   4. read the bookmark tree: is bookmark sync on?
+//   5. after a fresh launch, wait for the tree to stop changing
 // Prints ONE JSON object on stdout for Claude to parse. Decision logic lives in
 // src/bootstrap/* (pure, unit-tested); this file only spawns and assembles.
 import { spawn } from 'node:child_process';
-import { findChromePath, chromeArgs } from './src/bootstrap/chrome.mjs';
-import {
-  CDP_URL,
-  GATEWAY_URL,
-  gatewayEnv,
-  resolveGatewayEntry,
-  resolveProfileDir,
-} from './src/bootstrap/gateway-process.mjs';
+import { CDP_URL, findChromePath, chromeArgs, resolveProfileDir } from './src/bootstrap/chrome.mjs';
 import { probeUrl } from './src/bootstrap/probe.mjs';
-import { interpretSyncz } from './src/bootstrap/syncz.mjs';
+import { waitForSettledTree } from './src/bootstrap/settle.mjs';
 import { resolveConfigDir, configPath, readConfig } from './src/bootstrap/config.mjs';
+import { withBookmarkTree, isSynced } from './src/bookmarks.mjs';
+import { connectBrowser } from './src/render.mjs';
 
 const CHROME_PROBE = `${CDP_URL}/json/version`;
-const GATEWAY_PROBE = `${GATEWAY_URL}/healthz`;
-const SYNCZ_URL = `${GATEWAY_URL}/syncz`;
+// A Chrome that has just started may need a moment before it reports sync.
+const SYNC_GRACE_MS = 10000;
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -30,8 +25,8 @@ function emit(obj) {
   process.stdout.write(`${JSON.stringify(obj, null, 2)}\n`);
 }
 
-function spawnDetached(cmd, args, env = process.env) {
-  const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true, env });
+function spawnDetached(cmd, args) {
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
 }
 
@@ -44,25 +39,22 @@ async function waitUntil(fn, timeoutMs, intervalMs) {
   }
 }
 
-async function getSyncz() {
+// Is bookmark sync on, and (after a fresh launch) has the tree caught up?
+// Returns { synced, settled }; settled is null when the wait was skipped.
+async function checkBookmarks(launched) {
+  const browser = await connectBrowser(CDP_URL);
   try {
-    const res = await fetch(SYNCZ_URL);
-    let body = null;
-    try { body = await res.json(); } catch { /* non-JSON */ }
-    return { status: res.status, body };
-  } catch {
-    return { status: 0, body: null };
-  }
-}
-
-async function pollSyncz(timeoutMs = 30000, intervalMs = 1500) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const { status, body } = await getSyncz();
-    const verdict = interpretSyncz(status, body);
-    if (verdict === 'ready' || verdict === 'not-synced') return { verdict, status, body };
-    if (Date.now() >= deadline) return { verdict: 'down', status, body };
-    await delay(intervalMs);
+    return await withBookmarkTree(browser, async (read) => {
+      const syncedNow = async () => isSynced(await read());
+      const synced = launched
+        ? await waitUntil(syncedNow, SYNC_GRACE_MS, 1000)
+        : await syncedNow();
+      if (!synced || !launched) return { synced, settled: null };
+      const { settled } = await waitForSettledTree(read);
+      return { synced, settled };
+    });
+  } finally {
+    try { await browser.disconnect(); } catch { /* ignore */ }
   }
 }
 
@@ -74,61 +66,34 @@ async function main() {
     process.exit(3);
   }
 
-  // 2a. Preflight: a built gateway to run (skipped when one already answers).
-  const gatewayUp = await probeUrl(GATEWAY_PROBE);
-  const gatewayEntry = resolveGatewayEntry(cfg, process.env);
-  if (!gatewayUp && !gatewayEntry) {
-    emit({
-      status: 'gateway-not-found',
-      chrome: 'unknown',
-      gateway: 'not-found',
-      syncz: null,
-      detail: 'Set `gatewayEntry` in config to the built dist/index.js of chrome-bookmarks-gateway.',
-    });
-    return;
-  }
-
-  // 2b. Preflight: locate Chrome.
-  const chromePath = findChromePath(process.platform, process.env);
-  if (!chromePath) {
-    emit({ status: 'chrome-not-found', chrome: 'not-found', gateway: 'unknown', syncz: null });
-    return;
-  }
-
-  // 3. Dedicated Chrome (persistent profile — keeps the one-time Google sign-in
-  //    across runs). Idempotent by probing :9222.
+  // 2 + 3. Dedicated Chrome (persistent profile — keeps the one-time Google
+  //        sign-in across runs). Idempotent by probing :9222.
   let chrome = 'running';
   if (!(await probeUrl(CHROME_PROBE))) {
+    const chromePath = findChromePath(process.platform, process.env);
+    if (!chromePath) {
+      emit({ status: 'chrome-not-found', chrome: 'not-found', synced: null, settled: null });
+      return;
+    }
     const profileDir = resolveProfileDir(cfg, resolveConfigDir());
     spawnDetached(chromePath, chromeArgs(profileDir));
     const up = await waitUntil(() => probeUrl(CHROME_PROBE), 20000, 500);
-    chrome = up ? 'launched' : 'not-found';
+    chrome = up ? 'launched' : 'failed';
     if (!up) {
-      emit({ status: 'down', chrome, gateway: 'unknown', syncz: null });
+      emit({ status: 'down', chrome, synced: null, settled: null });
       return;
     }
   }
 
-  // 4. Native gateway, bound to loopback. Idempotent by probing /healthz.
-  let gateway = 'running';
-  if (!gatewayUp) {
-    spawnDetached(process.execPath, [gatewayEntry], gatewayEnv(process.env));
-    const up = await waitUntil(() => probeUrl(GATEWAY_PROBE), 15000, 400);
-    gateway = up ? 'started' : 'failed';
-    if (!up) {
-      emit({ status: 'down', chrome, gateway, syncz: null });
-      return;
-    }
+  // 4 + 5. Read the bookmarks.
+  let result;
+  try {
+    result = await checkBookmarks(chrome === 'launched');
+  } catch (e) {
+    emit({ status: 'down', chrome, synced: null, settled: null, error: e.message || String(e) });
+    return;
   }
-
-  // 5. Poll /syncz and classify.
-  const { verdict, status } = await pollSyncz();
-  emit({
-    status: verdict, // ready | not-synced | down
-    chrome,
-    gateway,
-    syncz: { status, ok: status === 200 },
-  });
+  emit({ status: result.synced ? 'ready' : 'not-synced', chrome, ...result });
 }
 
 main().catch((e) => {

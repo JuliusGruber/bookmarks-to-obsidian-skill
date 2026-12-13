@@ -1,4 +1,4 @@
-// Render a page in the already-running gateway Chrome (CDP) and run Defuddle in
+// Render a page in the already-running Dedicated Chrome (CDP) and run Defuddle in
 // the live document — the same thing the Obsidian Web Clipper does. Also harvests
 // every image/* network response the page loaded into a Map<url,{bytes,...}> so
 // the importer can reuse the authenticated bytes instead of re-fetching. Returns

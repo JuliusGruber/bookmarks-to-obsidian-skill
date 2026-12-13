@@ -1,36 +1,39 @@
-// Talk to the chrome-bookmarks-gateway and resolve folders within the tree.
+// Read the bookmark tree from the Dedicated Chrome and resolve folders within
+// it. Chrome's own bookmarks page is the only place that exposes the
+// chrome.bookmarks API without an extension, so the read opens that page in a
+// tab. See docs/adr/0002 in the repo for why no separate service is involved.
 
-const RPC_URL = 'http://localhost:3222/rpc';
-const BASE_URL = 'http://localhost:3222';
+const BOOKMARKS_PAGE = 'chrome://bookmarks/';
 
-/** GET /syncz — { ok, status, body }. status 200 = synced, 503 = not synced. */
-export async function checkGateway(baseUrl = BASE_URL) {
-  let res;
+/**
+ * Open the bookmarks page in a fresh tab of a connected puppeteer `browser`,
+ * hand `fn` a `read()` that returns the current array of root nodes, and close
+ * the tab afterwards. `read()` may be called repeatedly; each call asks Chrome
+ * again.
+ */
+export async function withBookmarkTree(browser, fn) {
+  const page = await browser.newPage();
   try {
-    res = await fetch(`${baseUrl}/syncz`, { method: 'GET' });
-  } catch (e) {
-    return { ok: false, status: 0, body: null, reason: e.message || String(e) };
+    await page.goto(BOOKMARKS_PAGE);
+    return await fn(() => page.evaluate('chrome.bookmarks.getTree()'));
+  } finally {
+    try { await page.close(); } catch { /* ignore */ }
   }
-  let body = null;
-  try {
-    body = await res.json();
-  } catch {
-    /* ignore */
-  }
-  return { ok: res.ok, status: res.status, body };
 }
 
-/** Call getTree and return the array of root nodes. */
-export async function getTree(rpcUrl = RPC_URL) {
-  const res = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTree', params: [] }),
-  });
-  if (!res.ok) throw new Error(`gateway getTree HTTP ${res.status}`);
-  const data = await res.json();
-  if (data.error) throw new Error(`gateway getTree error: ${JSON.stringify(data.error)}`);
-  return data.result;
+/** Read the bookmark tree once and return the array of root nodes. */
+export function readTree(browser) {
+  return withBookmarkTree(browser, (read) => read());
+}
+
+/**
+ * True when Chrome syncs these bookmarks to a Google account: some node carries
+ * `syncing: true`. False means the Dedicated Chrome is not signed in, or
+ * bookmark sync is off.
+ */
+export function isSynced(nodes) {
+  if (!Array.isArray(nodes)) return false;
+  return nodes.some((n) => n && (n.syncing === true || isSynced(n.children)));
 }
 
 const isFolder = (n) => n && Array.isArray(n.children);

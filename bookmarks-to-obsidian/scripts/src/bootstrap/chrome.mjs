@@ -1,5 +1,5 @@
-// Locate a Chrome/Chromium binary for the current OS and build the dedicated
-// debugging-profile launch args. Pure: candidate paths are derived from the
+// Locate a Chrome/Chromium binary for the current OS and build the launch args
+// of the Dedicated Chrome. Pure: candidate paths are derived from the
 // injected `env`, and the filesystem check is an injected `exists` predicate so
 // tests never depend on what is installed on the test machine.
 //
@@ -60,10 +60,25 @@ export function findChromePath(platform, env = {}, exists = existsSync) {
   return null;
 }
 
-/** Args for the dedicated debugging Chrome with an isolated, persistent profile. */
+/** Loopback port and address the Dedicated Chrome answers CDP on. */
+export const CDP_PORT = 9222;
+export const CDP_URL = `http://127.0.0.1:${CDP_PORT}`;
+
+/**
+ * Profile directory of the Dedicated Chrome: the `chromeProfileDir` config key,
+ * else `chrome-profile` inside the skill's config dir.
+ */
+export function resolveProfileDir(cfg = {}, configDir, platform = process.platform) {
+  const configured = (cfg.chromeProfileDir || '').trim();
+  if (configured) return configured;
+  const sep = platform === 'win32' ? '\\' : '/';
+  return `${configDir}${sep}chrome-profile`;
+}
+
+/** Args for the Dedicated Chrome with an isolated, persistent profile. */
 export function chromeArgs(profileDir) {
   return [
-    '--remote-debugging-port=9222',
+    `--remote-debugging-port=${CDP_PORT}`,
     `--user-data-dir=${profileDir}`,
     '--no-first-run',
     '--no-default-browser-check',

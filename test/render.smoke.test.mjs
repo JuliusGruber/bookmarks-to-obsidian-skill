@@ -17,7 +17,7 @@ d('renderPage (live CDP smoke)', () => {
       expect(res.content).toMatch(/sufficiently long article body/);
       expect(res.images instanceof Map).toBe(true);
     } finally {
-      await browser.disconnect(); // never .close() — that would kill the gateway Chrome
+      await browser.disconnect(); // never .close() — that would kill the Dedicated Chrome
     }
   }, 60000);
 

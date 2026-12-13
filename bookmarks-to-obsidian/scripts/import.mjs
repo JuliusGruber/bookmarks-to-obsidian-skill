@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Bookmark -> Obsidian importer (deterministic CLI).
 //
-// Walks a Chrome bookmark folder via the local chrome-bookmarks-gateway,
+// Walks a Chrome bookmark folder read from the Dedicated Chrome over CDP,
 // extracts each new article to clean Web-Clipper-parity markdown with Defuddle,
 // writes notes into a vault inbox, and prints a structured JSON report.
 //
@@ -12,7 +12,7 @@
 
 import { mkdir, readdir } from 'node:fs/promises';
 import { join, isAbsolute, resolve } from 'node:path';
-import { checkGateway, getTree, findFolder, collectBookmarks } from './src/gateway.mjs';
+import { readTree, isSynced, findFolder, collectBookmarks } from './src/bookmarks.mjs';
 import { fetchPage, extractFromHtml } from './src/extract.mjs';
 import { splitAuthors, normalizeDate, buildFrontmatter } from './src/frontmatter.mjs';
 import { writeNoteFile } from './src/note.mjs';
@@ -56,11 +56,10 @@ Options:
   --no-content-dedup     Disable content dedup (URL dedup only; no fingerprinting).
   --concurrency <N>      Parallel fetches (default: 4).
   --no-render            Skip Chrome rendering; use the raw-fetch path only.
-  --cdp-url <url>        Chrome CDP endpoint for rendering (default: http://localhost:9222).
+  --cdp-url <url>        Chrome CDP endpoint for reading bookmarks and rendering
+                         (default: http://localhost:9222).
   --render-concurrency <N>  Parallel render tabs (default: 3).
   --no-dismiss-consent   Do not auto-click cookie/consent accept buttons (default: on).
-  --rpc-url <url>        Gateway RPC URL (default: http://localhost:3222/rpc).
-  --gateway <url>        Gateway base URL for health check (default: http://localhost:3222).
   -h, --help             Show this help.
 
 Output: a JSON report on stdout. Diagnostics go to stderr.`;
@@ -85,8 +84,6 @@ function parseArgs(argv) {
     cdpUrl: 'http://localhost:9222',
     renderConcurrency: 3,
     dismissConsent: true,
-    rpcUrl: 'http://localhost:3222/rpc',
-    gateway: 'http://localhost:3222',
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -107,8 +104,6 @@ function parseArgs(argv) {
       case '--dup-distance': opts.dupDistance = Math.max(0, Number(next())); break;
       case '--no-content-dedup': opts.contentDedup = false; break;
       case '--concurrency': opts.concurrency = Math.max(1, Number(next())); break;
-      case '--rpc-url': opts.rpcUrl = next(); break;
-      case '--gateway': opts.gateway = next(); break;
       case '--no-render': opts.render = false; break;
       case '--cdp-url': opts.cdpUrl = next(); break;
       case '--render-concurrency': opts.renderConcurrency = Math.max(1, Number(next())); break;
@@ -160,7 +155,7 @@ async function main() {
   }
   if (!opts.vault) fail('missing-vault', 'Pass --vault <path>.');
 
-  // --reset-declined: pure local manifest op — no gateway, no folder required.
+  // --reset-declined: pure local manifest op — no Chrome, no folder required.
   if (opts.resetDeclined) {
     const vaultAbs0 = isAbsolute(opts.vault) ? opts.vault : resolve(opts.vault);
     const manifestPath0 = join(vaultAbs0, opts.inbox, '.import-state.json');
@@ -183,16 +178,27 @@ async function main() {
   const manifestPath = join(inboxAbs, '.import-state.json');
   const created = todayISO();
 
-  // 1. Gateway health.
-  const health = await checkGateway(opts.gateway);
-  if (health.status === 0) fail('gateway-unreachable', `Cannot reach ${opts.gateway}. Run cbg-up.ps1.`);
-  if (!health.ok) fail('gateway-not-synced', `GET /syncz -> ${health.status}. Chrome profile not synced.`);
+  // 1. Read the bookmark tree from the Dedicated Chrome.
+  let roots;
+  try {
+    const reader = await connectBrowser(opts.cdpUrl);
+    try {
+      roots = await readTree(reader);
+    } finally {
+      try { await reader.disconnect(); } catch { /* ignore */ }
+    }
+  } catch (e) {
+    fail('chrome-unreachable', `Cannot read bookmarks from Chrome at ${opts.cdpUrl} (${e.message}). Run \`node scripts/bootstrap.mjs\`.`);
+    return;
+  }
+  if (!isSynced(roots)) {
+    fail('not-synced', 'The Dedicated Chrome is not signed in, or bookmark sync is off.');
+  }
 
   // 2. Resolve the folder and its bookmarks.
   let bookmarks;
   let folderName;
   try {
-    const roots = await getTree(opts.rpcUrl);
     const folder = findFolder(roots, opts.folder);
     folderName = folder.title;
     bookmarks = collectBookmarks(folder);
@@ -282,7 +288,7 @@ async function main() {
 
   if (!opts.dryRun && within.length) await mkdir(inboxAbs, { recursive: true });
 
-  // Connect to the gateway Chrome for rendering. Failure → whole run uses fetch.
+  // Connect to the Dedicated Chrome for rendering. Failure → whole run uses fetch.
   let browser = null;
   if (opts.render && within.length) {
     try {

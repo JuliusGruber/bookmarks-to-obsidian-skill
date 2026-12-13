@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { chromeCandidates, findChromePath, chromeArgs } from '../bookmarks-to-obsidian/scripts/src/bootstrap/chrome.mjs';
+import {
+  CDP_URL,
+  chromeCandidates,
+  findChromePath,
+  chromeArgs,
+  resolveProfileDir,
+} from '../bookmarks-to-obsidian/scripts/src/bootstrap/chrome.mjs';
 
 describe('chromeCandidates', () => {
   it('uses Program Files locations on win32', () => {
@@ -48,6 +54,23 @@ describe('findChromePath', () => {
 
   it('returns null when nothing exists', () => {
     expect(findChromePath('linux', {}, () => false)).toBeNull();
+  });
+});
+
+describe('CDP address', () => {
+  it('is loopback port 9222', () => {
+    expect(CDP_URL).toBe('http://127.0.0.1:9222');
+  });
+});
+
+describe('resolveProfileDir', () => {
+  it('prefers the chromeProfileDir config key', () => {
+    expect(resolveProfileDir({ chromeProfileDir: 'D:\\profile' }, 'C:\\cfg', 'win32')).toBe('D:\\profile');
+  });
+
+  it('defaults to chrome-profile inside the config dir, with the platform separator', () => {
+    expect(resolveProfileDir({}, 'C:\\cfg', 'win32')).toBe('C:\\cfg\\chrome-profile');
+    expect(resolveProfileDir({}, '/home/u/.config/app', 'linux')).toBe('/home/u/.config/app/chrome-profile');
   });
 });
 

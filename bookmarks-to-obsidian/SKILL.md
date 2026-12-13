@@ -7,9 +7,10 @@ description: Use when the user wants to import, sync, or pull their Chrome bookm
 
 ## Overview
 
-On-demand importer. Reads a Chrome bookmark folder via the local
-`chrome-bookmarks-gateway`, **renders each new article in the gateway's Chrome
-over CDP** and runs Defuddle in the live page (the Obsidian Web Clipper's own
+On-demand importer. Reads a Chrome bookmark folder straight from the
+**Dedicated Chrome** (a separate, signed-in Chrome window the skill starts and
+closes itself), **renders each new article in that same Chrome over CDP** and
+runs Defuddle in the live page (the Obsidian Web Clipper's own
 engine + technique), **harvests the images the page already loaded**, and writes
 Web-Clipper-quality notes into a vault inbox. For each page it renders *and*, when
 the render looks thin or like a cookie/paywall shell, also raw-fetches and keeps
@@ -17,7 +18,7 @@ the better of the two — so it never does worse than before. The work is a
 deterministic Node CLI; this skill is the thin operator that health-checks it,
 lists the genuinely-new bookmarks, walks them with you one-by-one (keep/skip),
 imports the ones you keep, summarizes the JSON report, files every note in the
-Inbox by Topic, and shuts the whole stack down when the session is finished. A
+Inbox by Topic, and closes the Dedicated Chrome when the session is finished. A
 "just import everything" bulk escape remains for when you don't want to choose.
 
 ## When to use
@@ -25,26 +26,21 @@ Inbox by Topic, and shuts the whole stack down when the session is finished. A
 - "import my AI bookmarks", "sync bookmarks to obsidian", "pull new bookmarks into the vault"
 - "file my inbox", "file the new notes" → Filing on its own (see Filing).
 - "migrate my folders to Topics" → the one-time Migration (see Migration).
-- **Not** for editing/searching bookmarks (use `chrome-bookmarks-gateway`) or one-off single-URL clips.
+- **Not** for editing/searching bookmarks (that is the separate `chrome-bookmarks-gateway` skill) or one-off single-URL clips.
 
 ## Prerequisites
 
-The skill brings its own dependency stack up (see Workflow step 1), but four
-things cannot be scripted and must exist first — the bootstrap detects each and
-tells the user what to do:
+The skill starts the Dedicated Chrome itself (see Workflow step 1) and needs
+nothing else outside its own folder, but three things cannot be scripted and
+must exist first — the bootstrap detects each and tells the user what to do:
 
-- **A built checkout of the gateway.** The gateway is a Node program
-  (`dist/index.js` of `JuliusGruber/chrome-bookmarks-gateway`, built with
-  `npm ci && npm run build`) that bootstrap starts natively; its path is the
-  `gatewayEntry` config key. Bootstrap reports `gateway-not-found` when the key
-  is unset or the file is missing.
 - **Chrome or Chromium installed.** Bootstrap reports `chrome-not-found` when no
   browser is located. (Set `CBG_CHROME`/`CHROME_PATH` to point at a non-standard
   install.)
-- **One-time Google sign-in + bookmark sync** in the dedicated Chrome window the
-  bootstrap opens. Until done, `/syncz` returns `503` (`not-synced`). This is the
+- **One-time Google sign-in + bookmark sync** in the Dedicated Chrome window the
+  bootstrap opens. Until done, bootstrap reports `not-synced`. This is the
   single irreducible manual step on every fresh machine.
-- **Node 20+**, which also runs the gateway. No Docker is involved.
+- **Node 20+.**
 
 ## Configuration
 
@@ -59,8 +55,7 @@ wipes them. Read/write it via the bundled CLI, run from the skill folder:
 
 Fields: `vault` (Obsidian vault root), `folder` (default `Mobile Lesezeichen/AI`),
 `inbox` (default `Clippings`), `filed` (the folder for filed notes, default
-`Articles`), `gatewayEntry` (path to the gateway's built `dist/index.js`),
-`chromeProfileDir` (profile folder of the dedicated Chrome; default
+`Articles`), `chromeProfileDir` (profile folder of the Dedicated Chrome; default
 `chrome-profile` in the config dir), `consentedAt`. `inbox` and `filed` are
 vault-relative; when one is set, pass it to the scripts as `--inbox` / `--filed`.
 
@@ -72,13 +67,13 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
 
 ## Rendering & images
 
-- Rendering uses the **same dedicated Chrome the gateway already runs** (CDP on
-  `http://localhost:9222`) — no extra browser. Each article is opened in a fresh
-  tab, consent banners are dismissed (EN+DE, precision-targeted), the page is
-  rendered and extracted with in-page Defuddle, and the tab is closed.
-  `render.mjs` leaves the gateway's Chrome running *during* the import
-  (connect/disconnect only); the skill explicitly tears the whole stack down —
-  the gateway process and that Chrome — as its final step (Workflow step 9).
+- Rendering uses the **same Dedicated Chrome the bookmarks are read from** (CDP
+  on `http://localhost:9222`) — no extra browser. Each article is opened in a
+  fresh tab, consent banners are dismissed (EN+DE, precision-targeted), the page
+  is rendered and extracted with in-page Defuddle, and the tab is closed.
+  `render.mjs` leaves the Dedicated Chrome running *during* the import
+  (connect/disconnect only); the skill explicitly closes it as its final step
+  (Workflow step 9).
 - **Pick-the-better:** if the render is missing, below `--min-words`, or looks
   like a consent/paywall/JS shell, the importer also raw-fetches and keeps the
   better extraction. Each `imported` item reports `path`: `rendered` or
@@ -99,29 +94,28 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
 
 ## Workflow
 
-1. **Health-check, then self-bootstrap if down.** Run all commands from the
-   skill's own folder.
-   - Health check: `curl -sS http://localhost:3222/syncz` → expect `{"ok":true}`.
-   - **If it answers `{"ok":true}`** → the stack is up; go to step 2.
-   - **If it is unreachable or returns `503`** → bring the stack up:
-     1. **Consent.** Read `node scripts/src/bootstrap/config.mjs --get`. If `consentedAt`
-        is absent, explain once — bootstrap will *launch a dedicated Chrome and a
-        local gateway process, on loopback ports 3222 and 9222* — and ask
-        permission. On **yes**:
-        `node scripts/src/bootstrap/config.mjs --consent`. On no, stop.
-     2. **Bootstrap:** `node scripts/bootstrap.mjs`. It prints one JSON object; parse its
-        `status` and branch:
-        - `needs-consent` → consent was not recorded; do the consent step, retry.
-        - `gateway-not-found` → no built gateway is configured. Tell the user to
-          clone and build `JuliusGruber/chrome-bookmarks-gateway`, then
-          `node scripts/src/bootstrap/config.mjs --set gatewayEntry=<path to dist/index.js>`; stop.
-        - `chrome-not-found` → tell the user to install Chrome/Chromium (or set
-          `CBG_CHROME`); stop.
-        - `not-synced` → tell the user to sign into Google **and enable bookmark
-          sync** in the dedicated Chrome window the bootstrap opened (the one
-          manual step); re-check `/syncz` after they confirm.
-        - `down` → the stack did not come up; surface the JSON and stop.
-        - `ready` → proceed.
+1. **Start the Dedicated Chrome.** Run all commands from the skill's own
+   folder.
+   1. **Consent.** Read `node scripts/src/bootstrap/config.mjs --get`. If `consentedAt`
+      is absent, explain once — bootstrap will *launch a dedicated Chrome window
+      with its own profile, reachable only on loopback port 9222* — and ask
+      permission. On **yes**:
+      `node scripts/src/bootstrap/config.mjs --consent`. On no, stop.
+   2. **Bootstrap:** `node scripts/bootstrap.mjs`. It is safe to run every time:
+      a Dedicated Chrome that is already running is reused. After a fresh
+      launch it waits (about 10 seconds, at most a minute) for bookmark sync to
+      catch up. It prints one JSON object; parse its `status` and branch:
+      - `needs-consent` → consent was not recorded; do the consent step, retry.
+      - `chrome-not-found` → tell the user to install Chrome/Chromium (or set
+        `CBG_CHROME`); stop.
+      - `not-synced` → tell the user to sign into Google **and enable bookmark
+        sync** in the Dedicated Chrome window the bootstrap opened (the one
+        manual step); run bootstrap again after they confirm.
+      - `down` → the Dedicated Chrome did not start or could not be read;
+        surface the JSON and stop.
+      - `ready` → proceed. If `settled` is `false`, the bookmarks were still
+        arriving when the wait ran out: tell the user that the newest bookmarks
+        may be missing from this run.
 2. **List the new bookmarks.** Read `vault`/`folder` from config (`--get`) and classify:
    ```
    node scripts/import.mjs --list --vault "<config.vault>" --folder "<config.folder, default Mobile Lesezeichen/AI>"
@@ -131,8 +125,8 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
    no notes, no manifest writes.
 3. **Nothing new?** If `new` is empty, tell the user "No new bookmarks" (and
    mention `meta.counts.declined` if it is > 0). Still **file the Inbox
-   (step 8)** — it may hold leftovers — then **tear down the stack (step 9) and
-   stop**.
+   (step 8)** — it may hold leftovers — then **close the Dedicated Chrome
+   (step 9) and stop**.
 4. **Announce the count and offer a cap.** Say "N new bookmarks." Then one
    `AskUserQuestion`:
    - **Walk all N** → step 5 over every id.
@@ -167,27 +161,26 @@ validate it — the directory **must exist** (reject and re-ask if not); a missi
    the Inbox, not only the notes of this run, and add its summary to the report.
    Do not ask first. Skip it when step 6 ran with `--dry-run`: no note was
    written.
-9. **Tear down the stack (session finished).** Once the work for this session is
-   done, shut the whole stack down — symmetric to the bootstrap in step 1. Run
-   from the skill's own folder:
+9. **Close the Dedicated Chrome (session finished).** Once the work for this
+   session is done, close it — symmetric to the bootstrap in step 1. Run from
+   the skill's own folder:
    ```
    node scripts/teardown.mjs
    ```
-   It prints one JSON object — `status` (`down` | `partial`) plus `gateway`,
-   `chrome`. Report it in one line, e.g. "Stack shut down." On
-   `status: "partial"`, name the component(s) reporting `error` (e.g. "the gateway
-   did not stop"). This runs on **every** finish path: after an import, after the
+   It prints one JSON object — `status` (`down` | `error`) plus `chrome`
+   (`closed` | `absent` | `error`). Report it in one line, e.g. "Dedicated
+   Chrome closed." On `status: "error"`, tell the user that the Dedicated Chrome
+   did not close. This runs on **every** finish path: after an import, after the
    "No new bookmarks" stop (step 3), and after the user defers or declines
-   everything without importing — the skill brought (or found) the stack up and is
-   now done with it.
+   everything without importing — the skill started (or found) the Dedicated
+   Chrome and is now done with it.
    - **Skip after a `--dry-run` preview.** If step 6 ran with `--dry-run`, do
-     **not** tear down — a real import is expected to follow, so keep the stack
-     warm.
-   - **No consent needed.** Teardown only touches the skill's own isolated stack
-     (the gateway process on `:3222`, the dedicated Chrome on `:9222`),
-     never the user's everyday browser or data. Sign-in is preserved (Chrome is
-     closed, not wiped), so the next `node scripts/bootstrap.mjs` relaunches a
-     signed-in Chrome with no re-sync.
+     **not** tear down — a real import is expected to follow, so keep the
+     Dedicated Chrome running.
+   - **No consent needed.** Teardown only touches the Dedicated Chrome on
+     `:9222`, never the user's everyday browser or data. Sign-in is preserved
+     (Chrome is closed, not wiped), so the next `node scripts/bootstrap.mjs`
+     relaunches a signed-in Chrome.
 
 ## Filing
 
@@ -196,7 +189,7 @@ for filed notes. A Topic is a tag under `topic/`; a Subtopic is a nested tag
 (`topic/mcp/apps`). Folders only say whether a note is still in the Inbox or has
 been filed, so a note can carry several Topics. You make every decision;
 `scripts/organize.mjs` reports facts and carries out your plan. It works on the
-files directly: no gateway, no Chrome and no running Obsidian are needed.
+files directly: no Chrome and no running Obsidian are needed.
 
 Filing runs as step 8 of every import. **On its own** ("file my inbox"): read
 `vault`, `inbox` and `filed` from the config, then do the steps below — skip the
@@ -403,7 +396,7 @@ When the maintainer approves a split:
 A one-time task for a vault whose notes were filed by hand into subject folders
 below the folder for filed notes ("migrate my folders to Topics"). It turns each
 folder into a Topic, moves every note into the one flat folder and removes the
-emptied folders. Like Filing it needs no gateway, no Chrome and no running
+emptied folders. Like Filing it needs no Chrome and no running
 Obsidian: read `vault`, `inbox` and `filed` from the config and skip the
 bootstrap, the import and the teardown. Both commands take `--vault`, plus
 `--inbox` / `--filed` when the config sets them.
@@ -482,7 +475,7 @@ downloaded vs. left remote — surface this in your summary (e.g. "42 imported
 ## Flags
 
 `--vault`, `--folder`, `--inbox`, `--dry-run`, `--limit N`, `--retry-failed`,
-`--min-words N`, `--concurrency N`, `--rpc-url`, `--gateway`, `--no-render`,
+`--min-words N`, `--concurrency N`, `--no-render`,
 `--cdp-url`, `--render-concurrency N`, `--no-dismiss-consent`, `--dup-distance N`,
 `--no-content-dedup`, `--list`, `--import-ids <ids>`, `--decline-ids <ids>`,
 `--reset-declined`. Run the CLI with `--help` for the full list.
@@ -495,7 +488,7 @@ declined entry so those bookmarks reappear as new.
 
 ## Common mistakes
 
-- Running with the gateway down → the CLI exits 2 with `{"error":"gateway-unreachable"|"gateway-not-synced"}`. Bring the stack up first via Workflow step 1 (`node scripts/bootstrap.mjs`); don't fabricate results.
+- Running without the Dedicated Chrome → the CLI exits 2 with `{"error":"chrome-unreachable"}`, or `{"error":"not-synced"}` when it is running but not signed in with bookmark sync on. Start it first via Workflow step 1 (`node scripts/bootstrap.mjs`); don't fabricate results.
 - A bare `--folder "AI"` is **ambiguous** (an AI folder exists on the bar *and* under Mobile bookmarks) — the CLI errors with both paths. Use the full path `Mobile Lesezeichen/AI`.
 - A real import mutates the vault. For an unfamiliar vault state, add `--dry-run` to the import (step 6) for a quality preview before writing.
 - Transient `failed` (e.g. HTTP 429) is normal for rate-limited hosts; re-run later with `--retry-failed`.
