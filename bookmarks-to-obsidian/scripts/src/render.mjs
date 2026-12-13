@@ -108,6 +108,25 @@ async function settleImages(getLastAt, startedAt) {
   }
 }
 
+const BODY_WAIT_MS = 5000;
+
+/**
+ * Wait until every captured image body has been read, at most `capMs`. A body
+ * of a response that never finishes loading (a stream, a stalled connection)
+ * never resolves; without the cap one such image blocks the whole import. An
+ * image that is not read in time is simply absent from the map, so the importer
+ * fetches it itself.
+ */
+export async function settleBodies(pending, capMs = BODY_WAIT_MS) {
+  let timer;
+  const cap = new Promise((resolve) => { timer = setTimeout(resolve, capMs); });
+  try {
+    await Promise.race([Promise.allSettled(pending), cap]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Render `url`, capture its images, and extract via in-page Defuddle.
  * Returns { status:'ok', content (MARKDOWN), images: Map<url,{bytes,contentType}>,
@@ -152,7 +171,7 @@ export async function renderPage(browser, url, { navTimeoutMs = 25000, dismissCo
     if (dismissConsent) await tryDismissConsent(page);
     await page.evaluate(`(${AUTOSCROLL})()`).catch(() => {});
     if (pending.length) await settleImages(() => lastImageAt, startedAt);
-    await Promise.allSettled(pending); // ensure every buffered body resolved before close
+    await settleBodies(pending); // read the buffered bodies before close, but never wait forever
 
     await page.addScriptTag({ path: DEFUDDLE_BUNDLE });
     const result = await page.evaluate((pageUrl) => {
