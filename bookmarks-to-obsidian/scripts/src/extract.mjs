@@ -1,5 +1,5 @@
 // Fetch a URL and extract clean article markdown + metadata via Defuddle.
-import { Defuddle } from 'defuddle/node';
+import { Defuddle } from '../vendor/defuddle-node.mjs';
 
 const DEFAULT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +

@@ -4,8 +4,9 @@
 # IDE config
 .idea/
 
-# Build output: packaged .skill artifacts. The leading slash matters: a bare
-# `dist/` also hides the dist/ folders of the vendored
-# bookmarks-to-obsidian/node_modules/, which must be committed.
+# The skill's dependencies ship as bundles in scripts/vendor/ (npm run vendor)
+/bookmarks-to-obsidian/node_modules/
+
+# Build output: packaged .skill artifacts
 /dist/
 *.skill

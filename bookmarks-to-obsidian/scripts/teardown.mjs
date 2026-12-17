@@ -6,7 +6,7 @@
 // own isolated Chrome, never user data. The final state is VERIFIED by
 // re-probing :9222. Prints ONE JSON object on stdout for Claude to parse:
 //   { status: 'down' | 'error', chrome: 'closed' | 'absent' | 'error' }
-import puppeteer from 'puppeteer-core';
+import puppeteer from './vendor/puppeteer-core.mjs';
 import { CDP_URL } from './src/bootstrap/chrome.mjs';
 import { probeUrl } from './src/bootstrap/probe.mjs';
 

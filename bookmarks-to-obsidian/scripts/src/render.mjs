@@ -7,7 +7,7 @@
 // than re-parsing the cleaned HTML in node, because a second node extraction on a
 // context-free fragment drops div-wrapped inline images (x.com: 12 -> 1). Never
 // launches or closes the browser (connect/disconnect only); only fresh tabs open/close.
-import puppeteer from 'puppeteer-core';
+import puppeteer from '../vendor/puppeteer-core.mjs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -15,7 +15,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 // Browser UMD bundle that defines window.Defuddle (the class). We run parse() in-page
 // with markdown:true — it flattens shadow DOM, resolves <noscript>/lazy images,
 // absolutizes URLs internally, and converts to markdown without losing inline images.
-const DEFUDDLE_BUNDLE = join(HERE, '..', '..', 'node_modules', 'defuddle', 'dist', 'index.full.js');
+const DEFUDDLE_BUNDLE = join(HERE, '..', 'vendor', 'defuddle.browser.js');
 
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // skip giant images; node-fetch/remote handles them
 

@@ -43,7 +43,7 @@ Then ask Claude to import your bookmarks — that's it.
   (not the `-main` wrapper GitHub adds). Nothing to install afterward.
 
 Keep the folder named `bookmarks-to-obsidian` — Claude discovers the skill from
-its `SKILL.md`. The folder is copy-and-run: its `node_modules/` ships with it, so
+its `SKILL.md`. The folder is copy-and-run: its dependencies ship with it, so
 moving it to a new machine needs no `npm install`.
 
 ## Usage
@@ -144,9 +144,7 @@ self-contained [`bookmarks-to-obsidian/`](./bookmarks-to-obsidian) folder, whose
 it never ships to users. The outer `package.json` is the dev/test harness: it
 pulls in `vitest` and packaging tools only. Tests import runtime code and the
 vendored Defuddle module directly from the skill folder, so the skill's lockfile
-and committed `node_modules/` remain the single source of truth. A `file:`
-dependency is intentionally avoided because root `npm install` can prune the
-skill's committed dependency tree while cleaning the linked package.
+and committed `scripts/vendor/` remain the single source of truth.
 
 ```bash
 npm install   # at the repo root — vitest + packaging tools
@@ -156,9 +154,7 @@ npm test      # runs the suite against bookmarks-to-obsidian/scripts/src
 ### Building a distributable `.skill`
 
 The skill can also be published as a single `.skill` file — a zip of the
-`bookmarks-to-obsidian/` folder. Anthropic's official packager strips
-`node_modules/`, which would force recipients to run `npm install`; this repo
-ships its own packager that **includes** the vendored `node_modules/`, so the
+`bookmarks-to-obsidian/` folder, with the bundled dependencies inside, so the
 archive is copy-and-run too. Build it from the repo root:
 
 ```bash
@@ -166,25 +162,23 @@ npm install      # once — installs the dev/test harness, including the package
 npm run package  # writes dist/bookmarks-to-obsidian.skill (gitignored)
 ```
 
-The archive contains `node_modules/`, so a recipient unzips it into their skills
-directory and uses it immediately — **no `npm install`**.
+A recipient unzips it into their skills directory and uses it immediately —
+**no `npm install`**.
 
-#### Re-vendoring after a dependency bump
+#### Rebuilding the bundles after a dependency bump
 
-The skill's `node_modules/` is committed. After changing a dependency in
-`bookmarks-to-obsidian/package.json` (and its `package-lock.json`), refresh the
-committed tree:
+The skill's dependencies are committed as a few bundled files in
+`bookmarks-to-obsidian/scripts/vendor/`, with their licences in
+`THIRD-PARTY-NOTICES.txt`. After changing a dependency in
+`bookmarks-to-obsidian/package.json` (and its `package-lock.json`), rebuild them:
 
 ```bash
-npm run vendor                            # = (cd bookmarks-to-obsidian && npm ci --omit=dev)
-git add bookmarks-to-obsidian/node_modules
+npm run vendor                            # bundles, then proves a real extraction
+git add bookmarks-to-obsidian/scripts/vendor
 ```
 
-Use `--omit=dev` only — **not** `--omit=optional`. `defuddle/node` loads
-`linkedom` and `turndown` from `optionalDependencies` at runtime, so omitting
-optionals would pass `--help` but break real extraction. The tree is pure
-JavaScript (no package compiles native code), so a tree vendored on one OS runs
-on every OS.
+The bundles are pure JavaScript (no package compiles native code), so bundles
+built on one OS run on every OS.
 
 ## License
 

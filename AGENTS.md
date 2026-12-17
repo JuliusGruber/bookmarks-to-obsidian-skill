@@ -23,12 +23,12 @@ git show superpowers-archive:specs/<file>
 
 The rules for code, tests and dependencies are in `CODING_STANDARDS.md`. Read it
 before adding a test, editing either `package.json`, or touching
-`bookmarks-to-obsidian/node_modules/`. The two that bite most often:
+`bookmarks-to-obsidian/scripts/vendor/`. The two that bite most often:
 
 - Tests and dev tooling go in the root `test/` folder, never inside
   `bookmarks-to-obsidian/`.
-- After a dependency bump, re-vendor with `npm run vendor` (`--omit=dev` only,
-  never `--omit=optional`).
+- After a dependency bump, rebuild the bundles with `npm run vendor`. Never edit
+  the files in `scripts/vendor/` by hand.
 
 ## Git workflow — commit directly to `main`
 

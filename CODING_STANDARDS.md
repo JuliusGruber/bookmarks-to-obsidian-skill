@@ -20,28 +20,33 @@ that folder shippable, **dev artifacts must not live inside it**.
 - The **root `package.json`** is the dev/test harness: it depends on `vitest` and
   packaging tools only. Tests import runtime code and vendored modules directly
   from the skill folder, keeping the skill's lockfile and committed
-  `node_modules/` as the single source of truth. Do not add a `file:` dependency
-  on the skill folder: root `npm install` can prune the committed vendored tree
-  while cleaning that linked package. Run `npm install` then `npm test` at the
-  repo root.
+  `scripts/vendor/` as the single source of truth. Do not add the skill's runtime
+  dependencies, or a `file:` dependency on the skill folder, to the root. Run
+  `npm install` then `npm test` at the repo root.
 
-## The skill ships its vendored `node_modules/`
+## The skill ships its dependencies as bundles in `scripts/vendor/`
 
-The committed `bookmarks-to-obsidian/node_modules/` is a runtime-only tree
-(`npm ci --omit=dev` from the skill's lockfile) so the copied folder runs with
-**no `npm install`**. Both distribution routes are copy-and-run — the repo's own
-packager (`npm run package`) includes `node_modules/` in the `.skill` archive
-(the official `skill-creator` packager strips it). The tree is pure JavaScript
-(nothing compiles native code), so it is cross-platform. The root harness still
-stays behind.
+`bookmarks-to-obsidian/scripts/vendor/` is committed and holds one bundled,
+unminified file per runtime dependency, Defuddle's browser bundle (injected into
+the page by `render.mjs`) and `THIRD-PARTY-NOTICES.txt` with the licences of
+everything bundled. So the copied folder runs with **no `npm install`** and has
+no `node_modules/`. The bundles are pure JavaScript, so they are cross-platform.
 
-Re-vendor after a dependency bump (keeps the committed tree correct):
+- The skill's code imports a dependency **from `scripts/vendor/` only**, never by
+  package name: a bare `import 'defuddle'` fails on a user's machine.
+- The skill's `package.json` and `package-lock.json` say which versions are
+  bundled. The bundler (`esbuild`) is dev tooling and belongs to the root
+  `package.json`.
+- Never edit a file in `scripts/vendor/` by hand.
+
+Rebuild after a dependency bump:
 
 ```
-npm run vendor                            # (cd bookmarks-to-obsidian && npm ci --omit=dev)
-git add bookmarks-to-obsidian/node_modules
+npm run vendor                            # scripts/vendor.mjs, then a real offline extraction
+git add bookmarks-to-obsidian/scripts/vendor
 ```
 
-Keep `--omit=dev` **only** — not `--omit=optional`: `defuddle/node` loads
-`linkedom` and `turndown` from `optionalDependencies` at runtime, so omitting
-optionals would pass `--help` but break real extraction.
+A new dependency, or a new export of an existing one, also needs a line in
+`ENTRIES` in `scripts/vendor.mjs`. Never install with `--omit=optional` there:
+`defuddle/node` loads `linkedom` and `turndown` from `optionalDependencies` at
+runtime, so omitting optionals would pass `--help` but break real extraction.

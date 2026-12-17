@@ -9,11 +9,12 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "vendor": "cd bookmarks-to-obsidian && npm ci --omit=dev",
+    "vendor": "node scripts/vendor.mjs && node scripts/smoke-extract.mjs bookmarks-to-obsidian",
     "package": "node scripts/package-skill.mjs"
   },
   "devDependencies": {
-    "vitest": "^2.1.0",
-    "archiver": "^7.0.1"
+    "archiver": "^7.0.1",
+    "esbuild": "^0.28.2",
+    "vitest": "^2.1.0"
   }
 }

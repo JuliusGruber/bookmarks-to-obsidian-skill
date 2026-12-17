@@ -2,10 +2,10 @@
 // scripts/package-skill.mjs - repo-root dev tool (never ships).
 //
 // Builds dist/bookmarks-to-obsidian.skill: a zip of the bookmarks-to-obsidian/
-// skill folder including its vendored node_modules/, so recipients run the
-// skill with zero `npm install`. Mirrors the official skill-creator packager's
-// archive layout (every entry prefixed with the skill folder name) but
-// deliberately keeps node_modules, which the official packager strips.
+// skill folder including its bundled dependencies in scripts/vendor/, so
+// recipients run the skill with zero `npm install`. Mirrors the official
+// skill-creator packager's archive layout (every entry prefixed with the skill
+// folder name).
 
 import { createWriteStream } from 'node:fs';
 import { mkdir, stat, readdir } from 'node:fs/promises';
@@ -19,8 +19,8 @@ const skillDir = join(repoRoot, skillName);
 const distDir = join(repoRoot, 'dist');
 const outFile = join(distDir, `${skillName}.skill`);
 
-// Parity with the official packager's exclusions, minus node_modules (we ship it).
-const EXCLUDE_DIRS = new Set(['__pycache__']);
+// Parity with the official packager's exclusions.
+const EXCLUDE_DIRS = new Set(['__pycache__', 'node_modules']);
 const EXCLUDE_FILES = new Set(['.DS_Store']);
 const EXCLUDE_SUFFIXES = ['.pyc'];
 
@@ -54,8 +54,8 @@ async function main() {
   if (!(await exists(join(skillDir, 'SKILL.md')))) {
     throw new Error(`SKILL.md not found in ${skillName}/`);
   }
-  if (!(await exists(join(skillDir, 'node_modules')))) {
-    throw new Error(`${skillName}/node_modules/ is missing - run \`npm run vendor\` first.`);
+  if (!(await exists(join(skillDir, 'scripts', 'vendor')))) {
+    throw new Error(`${skillName}/scripts/vendor/ is missing - run \`npm run vendor\` first.`);
   }
 
   await mkdir(distDir, { recursive: true });
